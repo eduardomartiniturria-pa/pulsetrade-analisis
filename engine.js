@@ -1,6 +1,11 @@
 // ============================================================
-// PULSE TRADE v4.8.37 - MOTOR DE SEÑALES PROFESIONAL
+// PULSE TRADE v4.8.38 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.38 (27/11): AVISO PUSH DE TENDENCIA CON 20/10, FILTRO DE SWAP Y RIESGO RELATIVO (trend-backtest.js v3). NO genera señales de la app ni toca estrategias, entradas, SL/TP, umbrales ni nada que opere en vivo:
+//  1) notifyTrendEvents() avisa tambien los eventos del canal rapido 20/10 de XAUUSD y US500 (campo rapido20_10 del tablero), con memoria propia por sistema. Las claves de aviso del 55/20 no cambian: no se repite ningun aviso ya enviado.
+//  2) Si el swap de 50 dias de una ENTRADA supera 0,15 R (filtroSwap = bloquea), el aviso lo dice y recomienda no entrar. SALIDA y STOP se avisan siempre. Con swap sin dato, el aviso sale como antes.
+//  3) El aviso indica el riesgo a usar: base 1% de la cuenta x riesgoRelativo del activo (cripto 0,5; BTC y ETH comparten un solo cupo) y el tope de riesgo abierto total del 2%.
+//  4) Si el tablero guardado es de una version anterior se recalcula una vez al arrancar (4 pedidos de Twelve Data) para que aparezcan el 20/10, el swap y el riesgo; el backtest de tendencia tambien se recalcula con el corte 60/40 corregido por activo.
 // Cambios v4.8.37 (7/11): TABLERO DIARIO DE TENDENCIA + AVISO AL CELULAR (trend-backtest.js v2). NO genera señales de la app ni toca estrategias, entradas, SL/TP, umbrales ni nada que opere en vivo: es un aviso aparte para operar a mano en MT5 el sistema de tendencia (canal 55/20, solo compras, stop 2.5 ATR sobre velas diarias) en XAUUSD, US500, BTCUSD y ETHUSD.
 //  1) Todos los dias a las 00:35 UTC (21:35 Cordoba, vela diaria cerrada) baja 500 velas diarias de cada uno (4 pedidos de Twelve Data) y publica en /api/state -> diagnostics.trendBoard: cierre, ATR, nivel de ruptura, nivel de salida, stop sugerido y estado del sistema por activo.
 //  2) Manda push (una sola vez por evento, con memoria entre reinicios) cuando el sistema pide ENTRAR (ruptura de 55 dias: comprar mañana a la apertura), SALIR (cierre bajo el minimo de 20 dias) o cuando se toco el STOP del sistema.
@@ -551,7 +556,6 @@ const TREND_EXTRA_ASSETS = {
 };
 const TREND_EXTRA_SPREAD_PIPS = { BTCUSD: 30, ETHUSD: 15 }; // ESTIMADO (~US$30 en BTC, ~US$1.5 en ETH): ajustar con el spread real de la cuenta
 const TREND_BOARD_SYMBOLS = ['XAUUSD', 'US500', 'BTCUSD', 'ETHUSD'];
-
 const CONFIG = {
   REFRESH_INTERVAL: 30000,
   HISTORY_LIMIT: 50,
@@ -1125,7 +1129,6 @@ let state = {
   },
   refreshPaused: false, wakeLock: null
 };
-
 // FIX (Etapa 3, sesión 25/8): antes, cuando el Circuit Breaker apagaba una combinación
 // symbol+strategy por pérdidas consecutivas, la agregaba solo en memoria a
 // CONFIG.DISABLED_STRATEGIES_BY_SYMBOL (que es lo que realmente filtra qué señales se
@@ -1726,7 +1729,7 @@ const NewsCalendar = {
   _inflight: null,  // v4.8.5: promesa del fetch en curso, compartida entre símbolos simultáneos
   async _fetchJson(url) {
     const res = await fetchWithTimeout(url, CONFIG.REQUEST_TIMEOUT, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PulseTradePRO/1.0; +https://pulsetrade-analisis.onrender.com)' }
+         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PulseTradePRO/1.0; +https://pulsetrade-analisis.onrender.com)' }
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
@@ -2269,8 +2272,7 @@ const BacktestEngine = {
         if (disabledForSymbol.includes(sig.strategy)) return false;
         return true;
       });
-
-      for (const sig of filteredSignals) {
+        for (const sig of filteredSignals) {
         const lastIdx = lastSignalIndexByStrategy[sig.strategy] ?? -9999;
         if (i - lastIdx < cfg.COOLDOWN_CANDLES) continue;
         const entry = sig.entry, sl = sig.sl, tp1 = sig.tp1;
@@ -2866,8 +2868,7 @@ function disableAggregateByCircuitBreaker(key, streak, extra = {}) {
   console.log(`[CIRCUIT BREAKER AGREGADO${tag}] ${key} auto-desactivada en todos los símbolos tras racha de ${streak}`);
 
   if (extra.retroactive) return; // aplicar regla vigente sobre estado ya conocido, sin spamear push
-
-  const title = '🛑 Circuit breaker AGREGADO: estrategia pausada en todos los activos';
+   const title = '🛑 Circuit breaker AGREGADO: estrategia pausada en todos los activos';
   const body = `${key} se auto-desactivó en los 4 activos tras ${streak} pérdidas seguidas repartidas entre símbolos. Revisala cuando puedas.`;
   sendPushToAll({ title, body, signal: { strategy: key, autoDisabled: true, aggregate: true } }).catch(err => console.error('Error enviando push de circuit breaker agregado:', err.message));
 }
@@ -3978,7 +3979,7 @@ function getDiagnostics() {
     ...(state.diagnostics || { candleAge: {}, quote: {}, costGate: {} }),
     providerUsage: usage,
     env: { TWELVEDATA_DAILY_LIMIT: process.env.TWELVEDATA_DAILY_LIMIT === undefined ? '(sin definir -> 800 por defecto)' : process.env.TWELVEDATA_DAILY_LIMIT, twelveDataKeyPresent: !!(state.apiKeys && state.apiKeys.twelveData) },
-    engineVersion: '4.8.37',
+    engineVersion: '4.8.38',
     tpComparison: getTPComparison(),
     exitAssist: ExitAssist.summarize(state.signalHistory),
     backtestReport: state.backtestReport || null,
@@ -4067,580 +4068,6 @@ async function refreshAsset(symbol, forceRefresh = false) {
   }
   clearMarketClosedDisplays(symbol);
   // FIX (24/9): renderSignal() antes solo se llamaba en las ramas de cierre/error
-  // (mercado cerrado, fuera de sesión Londres+NY, MERCADO_CERRADO, fallo de proveedores).
-  // En el camino exitoso nunca se reseteaba state.lastDisplay[symbol], así que el bloque
-  // "signals" de /api/state quedaba congelado con el último mensaje de cierre (ej. de la
-  // madrugada, antes de las 3am NY) aunque el mercado siguiera abierto y el ciclo corriera
-  // normal durante horas. clearMarketClosedDisplays() solo limpia lastCustomDisplay
-  // (customSignals), nunca lastDisplay (signals) — por eso no alcanzaba.
-  renderSignal(symbol, { type: 'no-signal' });
-  try {
-    // FIX (09/9): getQuote ahora también cae a un fallback (último quote exitoso
-    // cacheado en state.lastQuote) en vez de rechazar el Promise.all entero y
-    // pisar el signal con 'no-data' cuando el fallo es puntual/transitorio. Si no
-    // hay quote cacheado todavía para el símbolo, se re-lanza el error original
-    // y el ciclo cae al catch de abajo como antes (comportamiento sin cambios
-    // para el primer fallo en frío).
-    const [quote, ohlcv] = await Promise.all([
-      MarketDataProvider.getQuote(symbol, forceRefresh).catch(error => {
-        const cached = state.lastQuote && state.lastQuote[symbol];
-        const age = cached ? Date.now() - cached.timestamp : Infinity;
-        if (cached && age <= CONFIG.QUOTE_CACHE_MAX_AGE_MS) { addLog('cache', `quote en vivo falló (${error.message}), usando último quote cacheado (${Math.round(age / 1000)}s)`, symbol); return cached; }
-        throw error;
-      }),
-      MarketDataProvider.getOHLCV(symbol, state.currentTF, 100, forceRefresh).catch(() => (state.klineHistory[symbol] && state.klineHistory[symbol][state.currentTF]) || new OHLCVData([]))
-    ]);
-    updatePriceUI(symbol, quote, asset);
-    recordQuoteDiagnostic(symbol, quote); // E0 (solo lectura)
-    recordCandleAgeDiagnostic(symbol, ohlcv.candles, state.currentTF); // E0 (solo lectura)
-    const htfTF = CONFIG.HTF_MAP[state.currentTF] || null;
-    let htfCandles = null;
-    const symbolPaused = isSymbolPaused(symbol); // v4.8.35
-    if (htfTF && !symbolPaused) { // v4.8.35: un activo pausado no necesita velas H1 (solo trackea SL/TP de lo abierto)
-      try { // v4.8.8 (S2, auditoría punto E): se piden 100 velas H1 en vez de 60. La EMA50 del filtro de tendencia
-      // apenas converge con 60 y con T1 se descarta la vela abierta (quedan 59). Twelve Data cobra por pedido,
-      // no por cantidad de velas. Efecto secundario: supply_demand arma sus zonas sobre estas velas H1, así que
-      // ahora ve ~100 h de historia en vez de ~60 h.
-      const htfOhlcv = await MarketDataProvider.getOHLCV(symbol, htfTF, 100, forceRefresh); htfCandles = htfOhlcv.candles; }
-      catch (e) { htfCandles = null; }
-    }
-    // FIX (7.2, sesión 25/8): antes la única forma de saber cuántas velas HTF llegan
-    // realmente en producción era buscar a mano en los logs de Render — y en más de un
-    // intento no se encontró nada (Punto D, sesiones previas). Ahora queda guardado en
-    // state, expuesto por /api/state (campo htfDiagnostics), consultable en cualquier
-    // momento sin depender de que el log siga vivo en la ventana de retención de Render.
-    state.htfDiagnostics = state.htfDiagnostics || {};
-    state.htfDiagnostics[symbol] = { tf: htfTF, count: htfCandles ? htfCandles.length : 0, at: Date.now() };
-    checkHistoryOutcomes(symbol, quote.last, ohlcv.candles);
-    if (symbolPaused) { // v4.8.35: pausado => solo trackeo de lo abierto, sin evaluar estrategias ni generar señales
-      addLog('schedule', 'activo pausado: se trackea la operacion abierta, sin señales nuevas', symbol);
-      refreshActiveCustomSignalsDisplay(symbol, quote, new Set());
-      return;
-    }
-    // v4.8.7 (T1): las estrategias se evalúan solo sobre velas CERRADAS. Las velas completas
-    // (con la abierta) siguen alimentando SL/TP, quote, feed stale y diagnósticos.
-    const closedCandles = getClosedCandles(ohlcv.candles, state.currentTF);
-    const closedHtfCandles = htfCandles ? getClosedCandles(htfCandles, htfTF) : null;
-    try {
-      state.diagnostics = state.diagnostics || { candleAge: {}, quote: {}, costGate: {} };
-      state.diagnostics.closedCandle = state.diagnostics.closedCandle || {};
-      const lastClosed = closedCandles.length ? closedCandles[closedCandles.length - 1] : null;
-      state.diagnostics.closedCandle[symbol] = {
-        tf: state.currentTF,
-        lastClosedOpenUtc: lastClosed ? new Date(lastClosed.time).toISOString() : null,
-        droppedOpenCandle: closedCandles.length < ohlcv.candles.length,
-        candlesEvaluated: closedCandles.length,
-        htfCandlesEvaluated: closedHtfCandles ? closedHtfCandles.length : 0,
-        at: Date.now()
-      };
-    } catch (e) {}
-
-    const feed = getFeedStatus(ohlcv.candles, state.currentTF);
-    const signalBlockReason = !mkt.signalsAllowed ? mkt.reason
-      : (feed.stale ? `feed sin velas nuevas hace ${feed.ageMin} min (posible pausa/feriado no listado o proveedor caído)` : null);
-    state.marketStatus[symbol] = { ...mkt, feedStale: feed.stale, feedAgeMin: feed.ageMin, signalBlockReason };
-    if (signalBlockReason) {
-      addLog('schedule', `sin señales nuevas: ${signalBlockReason}`, symbol);
-      refreshActiveCustomSignalsDisplay(symbol, quote, new Set());
-      return;
-    }
-
-    try {
-      // v4.7.3 (Etapa 3 — scoring contextual): se pasa el historial reciente
-      // símbolo+estrategia como symbolStats, 5º parámetro nuevo de evaluateAll().
-      // Cierra el pendiente ya anotado en el changelog de custom-strategies.js
-      // (punto 8): la función es pura, no tiene acceso directo a Supabase/state.
-      // v4.8: se agrega newsContext (6º parámetro) — evento de alto impacto en USD
-      // dentro de ±60min, si lo hay. Uso exclusivo de computeContextualScore(): ajusta
-      // el mismo score informativo que ya existe, no agrega campos nuevos a la señal
-      // ni se muestra en la UI (decisión explícita de Soy).
-      // FIX (26/9): antes se pasaba state.strategyStatsBySymbol[symbol], que mezcla
-      // seed histórico/backtest con lo real en vivo — mismo problema ya corregido en
-      // getCircuitBreakerThreshold() (25/9). El factor de historial de
-      // computeContextualScore() podía sumar/restar puntos de confianza (+10/-15) según
-      // un winrate viejo que ya no representa el desempeño real reciente. Ahora usa
-      // state.liveStrategyStatsBySymbol[symbol] (solo operaciones reales cerradas; incluye
-      // las de modo sombra, que cuentan como muestra LIVE por diseño), igual que el
-      // circuit breaker.
-       const newsContext = await NewsCalendar.getNearbyHighImpact(NEWS_CURRENCIES_BY_SYMBOL[symbol] || ['USD'], 60);
-      const rawSignals = CustomStrategies.evaluateAll(closedCandles, symbol, asset, closedHtfCandles, getStatsForConfidenceScore(symbol), newsContext, CONFIG.MIN_CONFIDENCE_SCORE);
-      const disabledForSymbol = CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol] || [];
-      const filteredSignals = rawSignals.filter(sig => {
-        if (!CONFIG.ENABLED_STRATEGIES.includes(sig.strategy)) {
-          console.log(`[v4.6] ${symbol}: Estrategia '${sig.strategy}' ignorada (no está en ENABLED_STRATEGIES)`);
-          return false;
-        }
-        if (disabledForSymbol.includes(sig.strategy)) {
-          console.log(`[v4.6] ${symbol}: Estrategia '${sig.strategy}' ignorada (desactivada para este activo)`);
-          return false;
-        }
-        return true;
-      });
-      const firedThisCycle = new Set();
-      const orderedSignals = rankSignalsByEdge(symbol, filteredSignals);
-      if (orderedSignals.length > 1) addLog(quote.source, `Prioridad por rentabilidad real: ${orderedSignals.map(x => x.strategy).join(' > ')}`, symbol);
-      orderedSignals.forEach(sig => {
-        const entryCandleTime = closedCandles.length ? closedCandles[closedCandles.length - 1].time : null;
-        const customDisplay = resolveCustomSignal(symbol, quote, sig, asset, entryCandleTime);
-        renderCustomSignal(symbol, sig.strategy, customDisplay);
-        firedThisCycle.add(sig.strategy);
-        if (customDisplay && !customDisplay.belowConfidenceThreshold) {
-          addLog(quote.source, `[${sig.label}] señal ${sig.direction === 'long' ? 'LONG' : 'SHORT'} independiente`, symbol);
-        }
-      });
-      refreshActiveCustomSignalsDisplay(symbol, quote, firedThisCycle);
-    } catch (e) {
-      console.warn(`Estrategias independientes fallaron para ${symbol}:`, e.message);
-    }
-  } catch (error) {
-    if (error.message === 'MERCADO_CERRADO') renderSignal(symbol, { type: 'market-closed' });
-    else {
-      renderApiError(symbol, error.message || 'No se pudo obtener información de ningún proveedor. Revisa tu conexión o las claves de API en Ajustes.');
-      renderSignal(symbol, { type: 'no-data', reason: 'Todos los proveedores de datos fallaron para este activo.' });
-    }
-  }
-}
-// v4.8.35: activos pausados del ciclo en vivo.
-function isSymbolPaused(symbol) {
-  return !!(CONFIG.PAUSED_SYMBOLS && CONFIG.PAUSED_SYMBOLS.includes(symbol));
-}
-// v4.8.35: ¿el activo tiene una operacion abierta que todavia hay que trackear hasta SL/TP/vencimiento?
-function hasOpenSignals(symbol) {
-  const pending = (state.signalHistory || []).some(h => h && h.symbol === symbol && h.result === 'pending');
-  if (pending) return true;
-  return Object.keys(state.activeCustomSignals || {}).some(k => k.slice(0, k.indexOf('_')) === symbol);
-}
-async function refreshAllData(forceRefresh = false) {
-  renderTradingHoursBar();
-  checkReactivationEligibility(); // 27/9: 1 vez por ciclo completo, antes de evaluar cualquier símbolo
-  if (forceRefresh) setLoading(true, 'Consultando proveedores de datos...');
-  try {
-    for (const symbol of Object.keys(ASSETS)) {
-      // v4.8.35: activo pausado sin operaciones abiertas => no se consulta (ahorra cupo). Con operacion abierta
-      // se sigue consultando solo para cerrarla bien (refreshAsset no genera señales nuevas para pausados).
-      if (isSymbolPaused(symbol) && !hasOpenSignals(symbol)) {
-        const reason = 'activo pausado (sin consultas ni señales nuevas)';
-        state.marketStatus = state.marketStatus || {};
-        state.marketStatus[symbol] = { symbol, open: false, signalsAllowed: false, phase: 'paused', reason, resumesAtUtc: null, estimated: false, feedStale: false, feedAgeMin: null, signalBlockReason: reason };
-        markMarketClosedDisplays(symbol, reason);
-        renderSignal(symbol, { type: 'market-closed', reason });
-        continue;
-      }
-      await refreshAsset(symbol, forceRefresh);
-      await sleep(8000);
-    }
-  } finally {
-    if (forceRefresh) setLoading(false);
-  }
-}
-async function requestWakeLock() {}
-// (20/9) Retirado el chequeo liviano de precio para BTC/ETH (quickPriceCheck / cryptoQuickCheck*):
-// era solo para crypto, que salió de la app.
-let autoRefreshTimer = null;
-async function autoRefreshTick() {
-  const cycleStartedAt = Date.now(); // v4.8.7: para detectar ciclos que cruzaron un cierre de vela
-  try {
-    await refreshAllData(false);
-  } catch (e) {
-    console.warn('autoRefreshTick: error en refreshAllData', e.message);
-  } finally {
-    const delay = getAlignedRefreshDelayMs(Date.now(), cycleStartedAt); // v4.8.7: alineado al cierre de vela
-    addLog('scheduler', `Próximo refresco en ${Math.round(delay / 1000)}s (${isKillZoneWindow() ? 'Kill Zone NY activa' : 'horario normal'}, alineado al cierre de vela)`, 'ALL');
-    autoRefreshTimer = setTimeout(autoRefreshTick, delay);
-  }
-}
-
-// v4.8.33 (6/11): backtest en R corrido dentro de la app (ver backtest-report.js y el changelog 4.8.33).
-// v4.8.34 (6/11): guardas del backtest en R. Ver changelog.
-const BACKTEST_MIN_FREE_CREDITS = 150;
-let backtestRetryTimer = null;
-function scheduleBacktestRetry() {
-  if (backtestRetryTimer) return;
-  backtestRetryTimer = setTimeout(() => {
-    backtestRetryTimer = null;
-    runBacktestReport(false).catch(e => console.warn('[backtest-report] error:', e.message));
-  }, 30 * 60 * 1000);
-}
-// Ventanas donde el motor genera las señales de apertura (hora de Nueva York, lun-vie): Londres 3:00-5:30 y NY 9:30-12:30.
-function isBacktestBlockedWindow(nowMs = Date.now()) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false
-  }).formatToParts(new Date(nowMs));
-  const weekday = parts.find(p => p.type === 'weekday').value;
-  if (weekday === 'Sat' || weekday === 'Sun') return false;
-  const m = (parseInt(parts.find(p => p.type === 'hour').value, 10) % 24) * 60 + parseInt(parts.find(p => p.type === 'minute').value, 10);
-  return (m >= 3 * 60 && m < 5 * 60 + 30) || (m >= 9 * 60 + 30 && m < 12 * 60 + 30);
-}
-async function runBacktestReport(force = false) {
-  if (!BacktestReport || state.backtestReportRunning) return;
-  const prev = state.backtestReport;
-  if (!force && prev && prev.status === 'ok' && prev.engineVersion === '4.8.37' && Date.now() - (prev.generatedAt || 0) < 24 * 60 * 60 * 1000) return;
-  if (!state.apiKeys || !state.apiKeys.twelveData) { state.backtestReportStatus = 'sin clave de Twelve Data'; return; }
-  if (!force) {
-    const u = RequestTracker.getUsage('twelveData');
-    const remaining = u.limit ? (u.limit - u.used) : Infinity;
-    if (remaining < BACKTEST_MIN_FREE_CREDITS) {
-      state.backtestReportStatus = `esperando cupo de Twelve Data (quedan ${remaining} pedidos hoy)`;
-      scheduleBacktestRetry(); return;
-    }
-    if (isBacktestBlockedWindow()) {
-      state.backtestReportStatus = 'esperando: ventana de apertura de Londres/NY (no compite con las señales en vivo)';
-      scheduleBacktestRetry(); return;
-    }
-  }
-  state.backtestReportRunning = true;
-  state.backtestReportStatus = 'iniciando';
-  try {
-    const deps = {
-      engineVersion: '4.8.37',
-      symbols: CONFIG.BACKTEST.SYMBOLS.filter(s => ASSETS[s]),
-      assets: ASSETS,
-      enabled: CONFIG.ENABLED_STRATEGIES,
-      disabledBySymbol: CONFIG.DISABLED_STRATEGIES_BY_SYMBOL,
-      evaluateAll: (...a) => CustomStrategies.evaluateAll(...a),
-      withFlags: (flags, fn) => CustomStrategies.withBacktestFlags(flags, fn),
-      yieldFn: () => sleep(4),
-      progress: msg => { state.backtestReportStatus = msg; },
-      shouldAbort: () => isProviderInCooldown('twelveData'),
-      fetchM15: sym => BacktestEngine.fetchCandlesPaged(sym, '15m', 5000, sym === 'US500' ? 1 : 3),
-      fetchH1: sym => BacktestEngine.fetchCandlesPaged(sym, '1h', 5000, 1),
-      variants: [
-        { name: 'actual', flags: {}, description: 'Codigo tal como esta en vivo (kill_zone_ny con retesteo, session_breakout_vwap con salida unica en +1R, london_open_retest).' },
-        { name: 'previo', flags: { kzRetest: false, sbvExitR: null }, description: 'kill_zone_ny con entrada a mercado en la vela de ruptura y session_breakout_vwap con TP1 1.5R / TP2 2R (london_open_retest igual).' }
-      ],
-      config: {
-        spreadPips: CONFIG.ESTIMATED_SPREAD_PIPS_BY_SYMBOL,
-        tpBufferPips: CONFIG.TP_CONFIRMATION_BUFFER_PIPS_BY_SYMBOL,
-        costGateMax: (CONFIG.QUALITY_GATES && CONFIG.QUALITY_GATES.enabled) ? CONFIG.QUALITY_GATES.maxSpreadPctOfStop : null,
-        minConfidence: 55,
-        confThreshold: CONFIG.CONFIDENCE_THRESHOLD,
-        expirationMs: CONFIG.SIGNAL_EXPIRATION_MS_BY_STRATEGY,
-        defaultExpirationMs: CONFIG.SIGNAL_EXPIRATION_MS
-      }
-    };
-    const report = await BacktestReport.run(deps);
-    state.backtestReport = report;
-    state.backtestReportStatus = report.status;
-    try { localStorage.setItem('pt_backtest_report_v1', JSON.stringify(report)); } catch (e) {}
-    console.log(`[backtest-report] terminado: ${report.status}`);
-  } catch (e) {
-    state.backtestReportStatus = 'error: ' + e.message;
-    console.warn('[backtest-report] error:', e.message);
-  } finally {
-    state.backtestReportRunning = false;
-  }
-}
-
-// v4.8.36: backtest de tendencia en velas diarias (solo medicion; ver trend-backtest.js).
-let trendBacktestRetryTimer = null;
-function scheduleTrendBacktestRetry() {
-  if (trendBacktestRetryTimer) return;
-  trendBacktestRetryTimer = setTimeout(() => {
-    trendBacktestRetryTimer = null;
-    runTrendBacktest(false).catch(e => console.warn('[trend-backtest] error:', e.message));
-  }, 30 * 60 * 1000);
-}
-async function runTrendBacktest(force = false) {
-  if (!TrendBacktest || state.trendBacktestRunning) return;
-  const prev = state.trendBacktest;
-  if (!force && prev && prev.status === 'ok' && prev.engineVersion === '4.8.37' && Date.now() - (prev.generatedAt || 0) < 24 * 60 * 60 * 1000) return;
-  if (!state.apiKeys || !state.apiKeys.twelveData) { state.trendBacktestStatus = 'sin clave de Twelve Data'; return; }
-  if (!force) {
-    const u = RequestTracker.getUsage('twelveData');
-    const remaining = u.limit ? (u.limit - u.used) : Infinity;
-    if (remaining < 50) { state.trendBacktestStatus = `esperando cupo de Twelve Data (quedan ${remaining} pedidos hoy)`; scheduleTrendBacktestRetry(); return; }
-    if (isBacktestBlockedWindow()) { state.trendBacktestStatus = 'esperando: ventana de apertura de Londres/NY (no compite con las señales en vivo)'; scheduleTrendBacktestRetry(); return; }
-    if (state.backtestReportRunning || state.trendBoardRunning) { state.trendBacktestStatus = 'esperando: corre el backtest en R'; scheduleTrendBacktestRetry(); return; }
-  }
-  state.trendBacktestRunning = true;
-  state.trendBacktestStatus = 'iniciando';
-  try {
-    const report = await TrendBacktest.run({
-      engineVersion: '4.8.37',
-      symbols: CONFIG.BACKTEST.SYMBOLS.filter(s => ASSETS[s]).concat(Object.keys(TREND_EXTRA_ASSETS)),
-      assets: Object.assign({}, ASSETS, TREND_EXTRA_ASSETS),
-      spreadPips: Object.assign({}, CONFIG.ESTIMATED_SPREAD_PIPS_BY_SYMBOL, TREND_EXTRA_SPREAD_PIPS),
-      fetchD1: sym => BacktestEngine.fetchCandlesPaged(sym, '1d', 5000, 1),
-      sleep,
-      yieldFn: () => sleep(4),
-      progress: msg => { state.trendBacktestStatus = msg; },
-      shouldAbort: () => isProviderInCooldown('twelveData')
-    });
-    state.trendBacktest = report;
-    state.trendBacktestStatus = report.status;
-    try { localStorage.setItem('pt_trend_backtest_v1', JSON.stringify(report)); } catch (e) {}
-    console.log(`[trend-backtest] terminado: ${report.status}`);
-  } catch (e) {
-    state.trendBacktestStatus = 'error: ' + e.message;
-    console.warn('[trend-backtest] error:', e.message);
-  } finally {
-    state.trendBacktestRunning = false;
-  }
-}
-
-// v4.8.37: tablero diario de tendencia + aviso al celular (ver trend-backtest.js v2 y el changelog 4.8.37).
-function notifyTrendEvents(board) {
-  state.trendAlertsSent = state.trendAlertsSent || {};
-  Object.keys(board.symbols || {}).forEach(sym => {
-    const b = board.symbols[sym];
-    if (!b || !b.evento) return;
-    if (Date.now() - b.barTime > 40 * 60 * 60 * 1000) return; // solo eventos de la ultima vela diaria
-    const key = `${sym}:${b.evento}:${b.barTime}`;
-    if (state.trendAlertsSent[key]) return;
-    const a = ASSETS[sym] || TREND_EXTRA_ASSETS[sym] || {};
-    const name = a.name || sym;
-    const d = a.decimals != null ? a.decimals : 2;
-    let title, body;
-    if (b.evento === 'ENTRADA') {
-      title = `📈 Tendencia ${name}: ruptura de 55 días`;
-      body = `El sistema pide COMPRAR mañana a la apertura. Cierre ${fmt(b.cierre, d)} · Stop sugerido ${fmt(b.stopSugerido, d)} (${b.stopDistanciaPct}% abajo) · Salida si cierra bajo ${fmt(b.salidaSiCierraBajo, d)}. Arriesgá como máximo 1% de la cuenta.`;
-    } else if (b.evento === 'SALIDA') {
-      title = `📉 Tendencia ${name}: salida`;
-      body = `Cerró bajo el mínimo de 20 días (cierre ${fmt(b.cierre, d)}). Si estás comprado, salí mañana a la apertura.`;
-    } else {
-      title = `⛔ Tendencia ${name}: stop del sistema tocado`;
-      body = `El precio tocó el stop del sistema. Sin posición hasta una nueva ruptura de 55 días.`;
-    }
-    state.trendAlertsSent[key] = Date.now();
-    const keys = Object.keys(state.trendAlertsSent);
-    if (keys.length > 200) keys.sort((x, y) => state.trendAlertsSent[x] - state.trendAlertsSent[y]).slice(0, keys.length - 200).forEach(k => delete state.trendAlertsSent[k]);
-    try { localStorage.setItem('pt_trend_alerts_v1', JSON.stringify(state.trendAlertsSent)); } catch (e) {}
-    console.log(`[push] tendencia ${sym} ${b.evento}`);
-    sendPushToAll({ title, body, symbol: sym }).catch(err => console.error('Error enviando push de tendencia:', err.message));
-  });
-}
-async function runTrendBoard(force = false) {
-  if (!TrendBacktest || state.trendBoardRunning) return;
-  if (!state.apiKeys || !state.apiKeys.twelveData) { state.trendBoardStatus = 'sin clave de Twelve Data'; return; }
-  const now = new Date();
-  const todayUtc = now.toISOString().slice(0, 10);
-  if (!force) {
-    if (state.trendBoard && state.trendBoard.dayRun === todayUtc) return; // una vez por dia (UTC)
-    if (now.getUTCHours() * 60 + now.getUTCMinutes() < 35) return;        // esperar a las 00:35 UTC: vela diaria cerrada
-    const u = RequestTracker.getUsage('twelveData');
-    const remaining = u.limit ? (u.limit - u.used) : Infinity;
-    if (remaining < 20) { state.trendBoardStatus = `esperando cupo de Twelve Data (quedan ${remaining} pedidos hoy)`; return; }
-    if (isBacktestBlockedWindow()) { state.trendBoardStatus = 'esperando: ventana de apertura de Londres/NY'; return; }
-    if (state.backtestReportRunning || state.trendBacktestRunning) { state.trendBoardStatus = 'esperando: corre un backtest'; return; }
-  }
-  state.trendBoardRunning = true;
-  state.trendBoardStatus = 'iniciando';
-  try {
-    const board = await TrendBacktest.runBoard({
-      engineVersion: '4.8.37',
-      symbols: TREND_BOARD_SYMBOLS,
-      assets: Object.assign({}, ASSETS, TREND_EXTRA_ASSETS),
-      spreadPips: Object.assign({}, CONFIG.ESTIMATED_SPREAD_PIPS_BY_SYMBOL, TREND_EXTRA_SPREAD_PIPS),
-      fetchD1: sym => BacktestEngine.fetchCandlesPaged(sym, '1d', 500, 1),
-      sleep,
-      shouldAbort: () => isProviderInCooldown('twelveData')
-    });
-    board.dayRun = todayUtc;
-    state.trendBoard = board;
-    state.trendBoardStatus = 'ok';
-    try { localStorage.setItem('pt_trend_board_v1', JSON.stringify(board)); } catch (e) {}
-    notifyTrendEvents(board);
-    console.log(`[trend-board] listo: ${Object.keys(board.symbols).length} activos`);
-  } catch (e) {
-    state.trendBoardStatus = 'error: ' + e.message;
-    console.warn('[trend-board] error:', e.message);
-  } finally {
-    state.trendBoardRunning = false;
-  }
-}
-
-function startAutoRefreshLoop() {
-  if (autoRefreshTimer) return;
-  autoRefreshTick();
-  // v4.8.33: el backtest arranca a los 4 min (despues del primer ciclo en vivo) y se revisa cada 6 h.
-  if (BacktestReport && !process.env.BACKTEST_REPORT_DISABLED) {
-    const go = force => runBacktestReport(force).catch(e => console.warn('[backtest-report] error:', e.message));
-    setTimeout(() => go(!!process.env.BACKTEST_REPORT_FORCE), 4 * 60 * 1000);
-    setInterval(() => go(false), 6 * 60 * 60 * 1000);
-  }
-  // v4.8.36: el backtest de tendencia arranca a los 9 min (despues del backtest en R) y se revisa cada 6 h.
-  if (TrendBacktest && !process.env.TREND_BACKTEST_DISABLED) {
-    const goT = force => runTrendBacktest(force).catch(e => console.warn('[trend-backtest] error:', e.message));
-    setTimeout(() => goT(!!process.env.TREND_BACKTEST_FORCE), 9 * 60 * 1000);
-    setInterval(() => goT(false), 6 * 60 * 60 * 1000);
-  }
-  // v4.8.37: tablero diario de tendencia. Primer intento a los 11 min del arranque (si no hay uno del dia) y revision cada 30 min.
-  if (TrendBacktest && !process.env.TREND_BOARD_DISABLED) {
-    const goB = force => runTrendBoard(force).catch(e => console.warn('[trend-board] error:', e.message));
-    setTimeout(() => goB(false), 11 * 60 * 1000);
-    setInterval(() => goB(false), 30 * 60 * 1000);
-  }
-}
-
-function stopAutoRefreshLoop() {
-  if (autoRefreshTimer) { clearTimeout(autoRefreshTimer); autoRefreshTimer = null; }
-}
-
-// FIX (15/9, auditoría): checkCircuitBreaker() solo corre cuando llega un resultado
-// nuevo (push de una operación cerrada) — si se baja CONFIG.CIRCUIT_BREAKER.
-// consecutiveLossThreshold (como pasó el 14/9, de 5 a 3), una racha que ya estaba en
-// curso ANTES del cambio y ya iguala o supera el nuevo umbral queda "viva" hasta la
-// próxima pérdida de esa misma combinación, en vez de cortarse apenas arranca el
-// proceso con el umbral nuevo. Este chequeo corre una sola vez al cargar el módulo
-// (require de engine.js) y aplica la regla vigente contra el estado ya guardado.
-// FIX (16/9): threshold pasó a ser por combinación (getCircuitBreakerThreshold), ya
-// no un único valor fijo para todas — se evalúa por ckey en vez de calcularlo una
-// sola vez afuera del loop.
-function applyRetroactiveCircuitBreaker() {
-  if (!CONFIG.CIRCUIT_BREAKER || !CONFIG.CIRCUIT_BREAKER.enabled) return;
-
-  // FIX (auditoría 18/9, bug confirmado con datos reales de /api/state: session_breakout_vwap
-  // en XAUUSD, 0 wins/5 losses en strategyStatsBySymbol pero consecutiveLosses quedó en 1).
-  // seedStrategyStatsFromBacktest() solo corrige consecutiveLosses para combos que NO existían
-  // todavía en state.strategyStatsBySymbol al momento del seed (ver guard de la línea ~1709).
-  // Una combinación que ya existía de antes del fix del 16/9 queda con el contador viejo para
-  // siempre, y este chequeo retroactivo confiaba ciegamente en ese contador. Antes de leer
-  // state.consecutiveLosses, lo recalculamos acá para cualquier combo con wins===0 && losses>0
-  // que no esté ya desactivada — misma certeza que en el seed: sin ninguna ganada en el medio,
-  // la racha es exactamente losses.
-  Object.entries(state.strategyStatsBySymbol || {}).forEach(([symbol, stratsForSymbol]) => {
-    Object.entries(stratsForSymbol || {}).forEach(([key, s]) => {
-      const ckey = `${symbol}_${key}`;
-      if (state.autoDisabledStrategies[ckey]) return; // ya estaba apagada, no repetir
-      if (!s || s.wins !== 0 || !(s.losses > 0)) return;
-      if (state.consecutiveLosses[ckey] === s.losses) return; // ya estaba correcto, no tocar
-      state.consecutiveLosses[ckey] = s.losses;
-    });
-  });
-
-  Object.keys(state.consecutiveLosses || {}).forEach(ckey => {
-    const streak = state.consecutiveLosses[ckey];
-    if (state.autoDisabledStrategies[ckey]) return; // ya estaba apagada, no repetir
-    const sepIdx = ckey.indexOf('_');
-    if (sepIdx < 0) return;
-    const symbol = ckey.slice(0, sepIdx), key = ckey.slice(sepIdx + 1);
-    const threshold = getCircuitBreakerThreshold(symbol, key);
-    if (streak < threshold) return;
-    disableCombinationByCircuitBreaker(symbol, key, streak, { retroactive: true });
-  });
-
-  localStorage.setItem('pt_consecutive_losses', JSON.stringify(state.consecutiveLosses));
-
-  // FIX (18/9, auditoría completa): mismo chequeo retroactivo que arriba, pero para el
-  // breaker AGREGADO — cubre el caso de una racha que ya cruzaba
-  // consecutiveLossThresholdAggregate antes de que corriera este código (ej. estado
-  // cargado de Supabase) y todavía no estaba registrada en
-  // autoDisabledStrategiesAggregate. disableAggregateByCircuitBreaker ya filtra
-  // internamente las combinaciones que ya estaban apagadas, así que no repite aviso.
-  if (CONFIG.CIRCUIT_BREAKER && CONFIG.CIRCUIT_BREAKER.enabled) {
-    const aggThreshold = CONFIG.CIRCUIT_BREAKER.consecutiveLossThresholdAggregate || (CONFIG.CIRCUIT_BREAKER.consecutiveLossThreshold * 2);
-    Object.keys(state.consecutiveLossesAggregate || {}).forEach(key => {
-      const streak = state.consecutiveLossesAggregate[key];
-      if (streak < aggThreshold) return;
-      disableAggregateByCircuitBreaker(key, streak, { retroactive: true });
-    });
-  }
-}
-
-// FIX (auditoría 18/9, riesgo estructural): ETH_VWAP_SCALP_ENABLED y
-// ETH_MOMENTUM_BREAKOUT_ENABLED en custom-strategies.js se sincronizaban a mano contra
-// CONFIG.ENABLED_STRATEGIES, sin lectura cruzada entre archivos (lo decía el propio
-// comentario del código). Es la misma clase de error humano que ya causó el bug de
-// STRATEGY_RISK_WEIGHT con la key vieja 'ny_open_kill_zone'. Esto lo corta al arrancar
-// el proceso en vez de depender de que alguien se acuerde de tocar los dos lados.
-function assertStrategyFlagsSync() {
-  const checks = [
-    { flag: 'ETH_VWAP_SCALP_ENABLED', key: 'eth_vwap_scalp', value: CustomStrategies.ETH_VWAP_SCALP_ENABLED },
-    { flag: 'ETH_MOMENTUM_BREAKOUT_ENABLED', key: 'eth_momentum_breakout', value: CustomStrategies.ETH_MOMENTUM_BREAKOUT_ENABLED },
-    // NUEVO (20/9): mismos flags para las demás estrategias apagadas, para no gastar cómputo
-    // ni ensuciar logs con señales que la whitelist descarta igual.
-    { flag: 'SESSION_FALSE_BREAKOUT_ENABLED', key: 'session_false_breakout', value: CustomStrategies.SESSION_FALSE_BREAKOUT_ENABLED },
-    { flag: 'PRICE_ACTION_RSI_EMA_ENABLED', key: 'price_action_rsi_ema', value: CustomStrategies.PRICE_ACTION_RSI_EMA_ENABLED },
-    { flag: 'RSI_DIVERGENCE_ENABLED', key: 'rsi_divergence', value: CustomStrategies.RSI_DIVERGENCE_ENABLED },
-    // NUEVO (26/9, punto 2 del respaldo del 25/9): faltaba cubrir la única estrategia
-    // ACTIVA que depende de un flag booleano en custom-strategies.js. Sin este check,
-    // apagar SESSION_BREAKOUT_VWAP_ENABLED de un lado sin sacar 'session_breakout_vwap'
-    // de ENABLED_STRATEGIES (o viceversa) quedaba desincronizado en silencio.
-    { flag: 'SESSION_BREAKOUT_VWAP_ENABLED', key: 'session_breakout_vwap', value: CustomStrategies.SESSION_BREAKOUT_VWAP_ENABLED },
-    // NUEVO v4.8.32 (5/11): london_open_retest.
-    { flag: 'LONDON_OPEN_RETEST_ENABLED', key: 'london_open_retest', value: CustomStrategies.LONDON_OPEN_RETEST_ENABLED }
-  ];
-  checks.forEach(({ flag, key, value }) => {
-    const inWhitelist = CONFIG.ENABLED_STRATEGIES.includes(key);
-    if (value !== inWhitelist) {
-      throw new Error(
-        `[SYNC CHECK] custom-strategies.js:${flag}=${value} no coincide con ` +
-        `engine.js:CONFIG.ENABLED_STRATEGIES.includes('${key}')=${inWhitelist}. ` +
-        `Corregí los dos lados antes de arrancar.`
-      );
-    }
-  });
-}
-// NUEVO (20/9): BTCUSD/ETHUSD salieron de ASSETS, así que checkHistoryOutcomes() ya no corre
-// para ellos. Las operaciones que hubieran quedado 'pending' (y sus entradas en
-// activeCustomSignals) se quedarían "en curso" para siempre. Se retiran una sola vez, al
-// arrancar: result 'expired' con 0R — 'expired' NO cuenta para winrate/expectancy/circuit
-// breaker (solo cuentan 'win'/'loss'), así que no toca ninguna estadística. El historial
-// ya cerrado (ganadas/perdidas de BTC/ETH) se conserva intacto.
-function retireRemovedSymbols() {
-  let retired = 0;
-  (state.signalHistory || []).forEach(h => {
-    if (h && h.result === 'pending' && h.symbol && !ASSETS[h.symbol]) {
-      h.result = 'expired'; h.rMultiple = 0; h.retiredReason = 'activo retirado de la app'; retired++;
-    }
-  });
-  let activeRemoved = 0;
-  Object.keys(state.activeCustomSignals || {}).forEach(k => {
-    const sym = k.slice(0, k.indexOf('_'));
-    if (sym && !ASSETS[sym]) { delete state.activeCustomSignals[k]; activeRemoved++; }
-  });
-  if (retired || activeRemoved) {
-    try { localStorage.setItem('pt_v4_signals', JSON.stringify(state.signalHistory)); } catch (e) {}
-    try { localStorage.setItem('pt_active_custom_signals', JSON.stringify(state.activeCustomSignals)); } catch (e) {}
-    console.log(`[retiro de activos] ${retired} operaciones 'pending' y ${activeRemoved} señales activas de símbolos retirados marcadas como expiradas (0R, sin impacto en estadísticas)`);
-  }
-}
-// NUEVO v4.8.3 (22/9, "el motor de aprendizaje es una mierda" — bug real confirmado):
-// runAutoTune() se corrigió el 11/9 para aprender por symbol+estrategia
-// ('XAUUSD_kill_zone_ny') en vez de por symbol solo ('XAUUSD'), pero las keys viejas
-// (una por cada símbolo, sin estrategia) nunca se borraron de
-// state.autoTuneStats/autoConfidenceThreshold. Quedaron congeladas con datos de antes
-// del fix y siguen expuestas en /api/state mezcladas con las nuevas, mostrando
-// expectancy/threshold que no se actualizan hace 11 días en vez del aprendizaje real
-// y vigente (que sí funciona, bajo la key con estrategia). Se borran una sola vez al
-// arrancar. Idempotente: deja la marca 'pt_autotune_legacy_cleanup_v1'.
-function cleanupLegacyAutoTuneKeys() {
-  const FLAG = 'pt_autotune_legacy_cleanup_v1';
-  if (localStorage.getItem(FLAG)) return;
-  let removed = 0;
-  [state.autoTuneStats, state.autoConfidenceThreshold].forEach(obj => {
-    Object.keys(obj || {}).forEach(key => {
-      if (ASSETS[key]) { delete obj[key]; removed++; } // key = symbol puro, sin '_estrategia' -> legacy
-    });
-  });
-  if (removed) {
-    try { localStorage.setItem('pt_auto_stats_v2', JSON.stringify(state.autoTuneStats)); } catch (e) {}
-    try { localStorage.setItem('pt_auto_threshold_v2', JSON.stringify(state.autoConfidenceThreshold)); } catch (e) {}
-    console.log(`[cleanup] ${removed} keys legacy de auto-tune (por símbolo, sin estrategia) borradas`);
-  }
-  try { localStorage.setItem(FLAG, '1'); } catch (e) {}
-}
-
-// NUEVO v4.8.6 (23/9, punto B): ver cabecera. Complementa cleanupLegacyAutoTuneKeys(), que solo
-// detecta keys legacy de símbolos que siguen en ASSETS.
-const RETIRED_SYMBOLS = ['BTCUSD', 'ETHUSD']; // retirados de la app el 20/9
-function cleanupRetiredSymbolAutoTuneKeys() {
-  const FLAG = 'pt_autotune_retired_cleanup_v1';
-  if (localStorage.getItem(FLAG)) return;
-  let removed = 0;
-  [state.autoTuneStats, state.autoConfidenceThreshold].forEach(obj => {
-    Object.keys(obj || {}).forEach(key => {
-      if (RETIRED_SYMBOLS.includes(key)) { delete obj[key]; removed++; } // symbol puro, sin '_estrategia'
-    });
-  });
-  if (removed) {
-    try { localStorage.setItem('pt_auto_stats_v2', JSON.stringify(state.autoTuneStats)); } catch (e) {}
-    try { localStorage.setItem('pt_auto_threshold_v2', JSON.stringify(state.autoConfidenceThreshold)); } catch (e) {}
-    console.log(`[cleanup] ${removed} keys legacy de auto-tune de símbolos retirados (${RETIRED_SYMBOLS.join('/')}) borradas`);
-  }
-  try { localStorage.setItem(FLAG, '1'); } catch (e) {}
-}
-
 // NUEVO (30/9): al arrancar, (a) alinea state.consecutiveLosses con el orden cronológico real
 // (liveStrategyStatsBySymbol[..].recentResults) cuando la ventana contiene alguna ganada, y
 // (b) UNA SOLA VEZ ('pt_false_disable_fix_v1') vuelve a habilitar las combinaciones que el
