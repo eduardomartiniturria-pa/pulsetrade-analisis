@@ -1,10 +1,17 @@
 'use strict';
 // ============================================================
-// PULSE TRADE - trend-backtest.js v2 (7/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
+// PULSE TRADE - trend-backtest.js v3 (26/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
 // ============================================================
 // SOLO MEDICION Y AVISO. No genera señales de la app, no toca estrategias ni nada que opere en vivo.
 // v2: ademas del backtest, runBoard() calcula el TABLERO DIARIO de tendencia (niveles, stop sugerido y eventos de
 // entrada/salida/stop del sistema 55/20 de solo compras) para operarlo a mano en MT5 desde el celular.
+// v3 (26/11):
+//  - CORRECCION: el corte 60/40 de los grupos (foco, cripto, todos) usaba la fecha del activo mas corto (ETH) para
+//    todos. Ahora cada operacion se asigna al tramo segun el corte PROPIO de su activo.
+//  - SWAP: se puede cargar el swap largo por dia de cada activo (SWAP_LARGO_DIA o deps.swapLargoDia) y se descuenta
+//    en el backtest; el tablero muestra cuanto cuesta en R sostener ~50 dias y si pasa el filtro (<= 0,15R).
+//  - TABLERO RAPIDO 20/10: oro y US500 agregan `rapido20_10` (mismo formato que el 55/20). Los campos del 55/20 no cambian.
+//  - RIESGO: cada activo trae `riesgoRelativo` (oro y US500 = 1; cripto = 0,5 repartido entre BTC y ETH, un solo cupo).
 // Motivo: la evidencia externa (seguimiento de tendencia en horizontes largos, donde el costo pesa poco)
 // es lo unico con respaldo de decadas. Antes de escribir una estrategia en vivo se prueba aca con ~20 años
 // de velas diarias (5000 velas por activo de Twelve Data: 4 pedidos en total, una sola vez al dia como maximo).
@@ -35,6 +42,29 @@ const STOP_ATR = 2.5;
 const FOCUS_SYMBOLS = ['XAUUSD', 'US500'];
 const CRYPTO_SYMBOLS = ['BTCUSD', 'ETHUSD'];
 
+// ------------------------------------------------------------
+// CONFIGURACION v3 (lo unico que hay que tocar a mano)
+// ------------------------------------------------------------
+// Swap largo por dia, en UNIDADES DE PRECIO por unidad del activo (costo = numero positivo; si MT5 te acredita, negativo).
+// Ej.: si el swap largo del oro es -0,60 USD por dia por onza, cargar 0.60. null = sin dato (no se descuenta nada).
+// Se saca de las especificaciones del contrato en MT5 (Exness). Tambien se puede pasar por deps.swapLargoDia.
+// Valores cargados el 26/11 desde tablas de swap de Exness publicadas por terceros (USD por lote por noche, 1 lote = 1 unidad
+// del activo): XAUUSD 0, US500 -1.48, BTCUSD -13.41, ETHUSD -0.378. CONFIRMAR en MT5 (especificaciones del contrato) antes de operar.
+const SWAP_LARGO_DIA = { XAUUSD: 0, US500: 1.48, BTCUSD: 13.41, ETHUSD: 0.378 };
+const SWAP_MAX_R = 0.15;       // filtro: el swap de SWAP_DIAS_REF dias no debe superar 0,15R
+const SWAP_DIAS_REF = 50;      // duracion de referencia de una operacion (40-65 dias en el backtest)
+const RIESGO_REL = { XAUUSD: 1, US500: 1, BTCUSD: 0.5, ETHUSD: 0.5 }; // multiplicador del riesgo base por operacion
+const CUPO_CRIPTO_REL = 0.5;   // BTC y ETH cuentan como UN solo cupo: el total de cripto no pasa de este multiplicador
+const TOPE_RIESGO_ABIERTO_PCT = 2; // tope de riesgo abierto total (% de la cuenta), informativo
+const BOARD_PARAMS = { entryN: 55, exitN: 20, longOnly: true };
+const FAST_PARAMS = { entryN: 20, exitN: 10, longOnly: true };
+
+function swapDia(deps, sym) {
+  const o = deps && deps.swapLargoDia ? deps.swapLargoDia[sym] : undefined;
+  const v = (o !== undefined && o !== null) ? o : SWAP_LARGO_DIA[sym];
+  return (typeof v === 'number' && isFinite(v)) ? v : null;
+}
+
 function atrSeries(c, n) {
   const out = new Array(c.length).fill(null);
   if (c.length <= n) return out;
@@ -54,17 +84,20 @@ function highestHigh(c, from, to) { let h = -Infinity; for (let i = from; i <= t
 function lowestLow(c, from, to) { let l = Infinity; for (let i = from; i <= to; i++) if (c[i].low < l) l = c[i].low; return l; }
 
 // Simula un sistema sobre velas diarias CERRADAS ordenadas de mas vieja a mas nueva.
-function simulate(c, params, spreadPrice) {
+// swapPerDay (opcional): costo del swap por dia calendario en unidades de precio; se descuenta en R al cerrar.
+function simulate(c, params, spreadPrice, swapPerDay) {
   const atr = atrSeries(c, ATR_N);
   const warm = Math.max(params.entryN, ATR_N) + 1;
   const trades = [];
   let pos = null, pendEntry = null, pendExit = false;
   const close = (p, price, idx, reason) => {
+    const holdCal = Math.max(1, (c[idx].time - c[p.entryIdx].time) / DAY_MS);
     const rGross = p.dir * (price - p.entry) / p.risk;
-    const rNet = rGross - (spreadPrice / p.risk);
+    const swapR = (typeof swapPerDay === 'number' && isFinite(swapPerDay)) ? (swapPerDay * holdCal) / p.risk : 0;
+    const rNet = rGross - (spreadPrice / p.risk) - swapR;
     trades.push({
       entryTime: c[p.entryIdx].time, exitTime: c[idx].time, dir: p.dir, rNet: +rNet.toFixed(3),
-      holdDays: Math.max(1, (c[idx].time - c[p.entryIdx].time) / DAY_MS), reason
+      holdDays: holdCal, reason
     });
   };
   for (let t = warm; t < c.length; t++) {
@@ -134,16 +167,26 @@ function pack(trades, totalDays, cutoff) {
   return { all: stats(trades, totalDays), first60pct: stats(sp.first60pct, null), last40pct: stats(sp.last40pct, null) };
 }
 
+// v3: grupo de activos con el corte 60/40 PROPIO de cada activo (no el del activo mas corto).
+function packPool(syms, tradesBySym, cutoffBySym) {
+  const act = syms.filter(s => tradesBySym[s]);
+  const all = act.flatMap(s => tradesBySym[s]);
+  const first = act.flatMap(s => tradesBySym[s].filter(t => t.entryTime < cutoffBySym[s]));
+  const last = act.flatMap(s => tradesBySym[s].filter(t => t.entryTime >= cutoffBySym[s]));
+  return { all: stats(all, null), first60pct: stats(first, null), last40pct: stats(last, null) };
+}
+
 async function run(deps) {
   const report = {
-    version: 1, status: 'ok', generatedAt: Date.now(), engineVersion: deps.engineVersion,
+    version: 2, status: 'ok', generatedAt: Date.now(), engineVersion: deps.engineVersion,
     data: {}, notes: [],
     assumptions: [
       'Señal al cierre de la vela diaria; entrada y salida por canal al ABRIR del dia siguiente. El stop es intradiario (con gap, sale a la apertura).',
       'Stop inicial 2.5 x ATR(20). Una posicion por activo, sin pirámide y sin reentradas hasta salir.',
-      'Spread estimado descontado una vez por operacion; sin slippage y SIN swaps/financiamiento nocturno (en operaciones de semanas pueden restar de forma material).',
+      'Spread estimado descontado una vez por operacion; sin slippage. El swap/financiamiento nocturno se descuenta SOLO en los activos con swap cargado (data[sym].swapAplicado); donde dice false NO esta descontado y en operaciones de semanas puede restar de forma material.',
       'Velas diarias en UTC (corte 00:00 UTC), no el cierre de Exness. US500 usa SPY x multiplicador, sin ajuste por dividendos.',
       'R promedio es por operacion con riesgo igual. Con ~15-40 operaciones por activo en 20 años el resultado de un solo activo es orientativo: mirar el grupo foco (XAUUSD+US500) y los dos tramos.',
+      'Tramos 60/40: desde v3 cada activo se corta en SU PROPIO 60% del tiempo (antes los grupos usaban la fecha del activo mas corto). Ver `cortes` en cada grupo.',
       'Criterio de lectura fijado antes de ver datos: candidata solo si en AMBOS tramos (60/40) el avgR del grupo foco es > 0, con n >= 40 y profit factor > 1.2. 4 variantes x 4 activos = 16 combinaciones: alguna sale bien por azar.',
       'Comparar siempre con buyAndHold y timeInMarketPct: en un activo que subio mucho, un sistema de solo compras se ve bien sin tener ventaja propia.'
     ],
@@ -166,7 +209,8 @@ async function run(deps) {
     const first = candles[0], last = candles[candles.length - 1];
     report.data[sym] = {
       bars: candles.length, from: new Date(first.time).toISOString().slice(0, 10), to: new Date(last.time).toISOString().slice(0, 10),
-      buyAndHoldPct: first.close ? +(((last.close / first.close) - 1) * 100).toFixed(1) : null
+      buyAndHoldPct: first.close ? +(((last.close / first.close) - 1) * 100).toFixed(1) : null,
+      swapAplicado: swapDia(deps, sym) != null
     };
     if (i < symbols.length - 1 && deps.sleep) await deps.sleep(12000); // 5 pedidos/min: deja cupo por minuto al motor en vivo
   }
@@ -178,23 +222,23 @@ async function run(deps) {
   for (const v of VARIANTS) {
     const out = { description: v.description, params: { entradaVelas: v.entryN, salidaVelas: v.exitN, stopATR: STOP_ATR, soloLargos: v.longOnly }, bySymbol: {} };
     const tradesBySym = {};
+    const cutoffBySym = {};
     for (const sym of Object.keys(series)) {
       const c = series[sym];
-      const sim = simulate(c, { entryN: v.entryN, exitN: v.exitN, longOnly: v.longOnly }, spreadPrice(sym));
+      const sim = simulate(c, { entryN: v.entryN, exitN: v.exitN, longOnly: v.longOnly }, spreadPrice(sym), swapDia(deps, sym));
       tradesBySym[sym] = sim.trades;
       const cutoff = c[Math.floor(c.length * 0.6)].time;
+      cutoffBySym[sym] = cutoff;
       const totalDays = (c[c.length - 1].time - c[0].time) / DAY_MS;
       out.bySymbol[sym] = { ...pack(sim.trades, totalDays, cutoff), byYear: byYear(sim.trades), openAtEnd: sim.openAtEnd, cutoff: new Date(cutoff).toISOString().slice(0, 10) };
       if (deps.yieldFn) await deps.yieldFn();
     }
-    const poolOf = syms => syms.filter(s => tradesBySym[s]).flatMap(s => tradesBySym[s]);
-    // Corte comun 60/40 por fecha para el grupo (se usa el corte del activo mas corto para que ambos tramos tengan sentido).
-    const cuts = Object.keys(series).map(s => series[s][Math.floor(series[s].length * 0.6)].time);
-    const commonCut = cuts.length ? Math.max(...cuts) : 0;
-    const poolFocus = poolOf(FOCUS_SYMBOLS), poolAll = poolOf(Object.keys(series));
-    out.grupoFoco = { simbolos: FOCUS_SYMBOLS.filter(s => series[s]), corte: commonCut ? new Date(commonCut).toISOString().slice(0, 10) : null, ...pack(poolFocus, null, commonCut) };
-    out.grupoCripto = { simbolos: CRYPTO_SYMBOLS.filter(s => series[s]), corte: commonCut ? new Date(commonCut).toISOString().slice(0, 10) : null, ...pack(poolOf(CRYPTO_SYMBOLS), null, commonCut) };
-    out.todosLosActivos = { simbolos: Object.keys(series), corte: commonCut ? new Date(commonCut).toISOString().slice(0, 10) : null, ...pack(poolAll, null, commonCut) };
+    // Cada operacion va al tramo segun el corte propio de su activo.
+    const cortesDe = syms => { const o = {}; syms.filter(s => cutoffBySym[s]).forEach(s => { o[s] = new Date(cutoffBySym[s]).toISOString().slice(0, 10); }); return o; };
+    const allSyms = Object.keys(series);
+    out.grupoFoco = { simbolos: FOCUS_SYMBOLS.filter(s => series[s]), corte: 'propio de cada activo', cortes: cortesDe(FOCUS_SYMBOLS), ...packPool(FOCUS_SYMBOLS, tradesBySym, cutoffBySym) };
+    out.grupoCripto = { simbolos: CRYPTO_SYMBOLS.filter(s => series[s]), corte: 'propio de cada activo', cortes: cortesDe(CRYPTO_SYMBOLS), ...packPool(CRYPTO_SYMBOLS, tradesBySym, cutoffBySym) };
+    out.todosLosActivos = { simbolos: allSyms, corte: 'propio de cada activo', cortes: cortesDe(allSyms), ...packPool(allSyms, tradesBySym, cutoffBySym) };
     report.variants[v.key] = out;
   }
   report.finishedAt = Date.now();
@@ -202,37 +246,49 @@ async function run(deps) {
 }
 
 // ------------------------------------------------------------
-// TABLERO DIARIO (sistema principal: canal 55/20, solo compras, stop 2.5 ATR)
+// TABLERO DIARIO (sistema principal: canal 55/20, solo compras, stop 2.5 ATR; rapido 20/10 en oro y US500)
 // ------------------------------------------------------------
-const BOARD_PARAMS = { entryN: 55, exitN: 20, longOnly: true };
 function dateStr(t) { return new Date(t).toISOString().slice(0, 10); }
 
-function boardFor(c, spreadPrice, decimals) {
+// Los campos del 55/20 conservan nombre y formato de v2. v3 agrega swapR50, filtroSwap y operable.
+function boardFor(c, spreadPrice, decimals, params, swapPerDay) {
+  const P = params || BOARD_PARAMS;
   const n = c.length;
   const last = c[n - 1];
   const atr = atrSeries(c, ATR_N)[n - 1];
-  const sim = simulate(c, BOARD_PARAMS, spreadPrice);
+  const sim = simulate(c, P, spreadPrice, swapPerDay);
   const round = v => (v == null || !isFinite(v)) ? null : +v.toFixed(decimals != null ? decimals : 2);
-  const levelEntrada = highestHigh(c, n - BOARD_PARAMS.entryN, n - 1); // el cierre de mañana debe superar este maximo de 55 dias
-  const levelSalida = lowestLow(c, n - BOARD_PARAMS.exitN, n - 1);     // el cierre de mañana bajo este minimo de 20 dias => salir
+  const levelEntrada = highestHigh(c, n - P.entryN, n - 1); // el cierre de mañana debe superar este maximo de N dias
+  const levelSalida = lowestLow(c, n - P.exitN, n - 1);     // el cierre de mañana bajo este minimo de M dias => salir
   const stopSugerido = atr != null ? last.close - STOP_ATR * atr : null;
   const lastTrade = sim.trades.length ? sim.trades[sim.trades.length - 1] : null;
   let evento = null;
   if (sim.pendEntry) evento = 'ENTRADA';
   else if (sim.pendExit) evento = 'SALIDA';
   else if (lastTrade && lastTrade.exitTime === last.time && lastTrade.reason === 'stop') evento = 'STOP';
+  // Costo de swap de SWAP_DIAS_REF dias medido en R con el riesgo actual (2.5 ATR).
+  const riskNow = atr != null ? STOP_ATR * atr : null;
+  const swapR50 = (typeof swapPerDay === 'number' && isFinite(swapPerDay) && riskNow) ? +((swapPerDay * SWAP_DIAS_REF) / riskNow).toFixed(3) : null;
+  const filtroSwap = swapR50 == null ? 'sin dato' : (swapR50 <= SWAP_MAX_R ? 'ok' : 'bloquea');
   return {
     fecha: dateStr(last.time), barTime: last.time, cierre: round(last.close), atr20: round(atr),
     entradaSiCierraSobre: round(levelEntrada), salidaSiCierraBajo: round(levelSalida),
     stopSugerido: round(stopSugerido), stopDistanciaPct: (atr != null && last.close) ? +((STOP_ATR * atr / last.close) * 100).toFixed(1) : null,
     estadoSistema: sim.openPos ? 'comprado' : 'fuera',
     posicionSistema: sim.openPos ? { desde: dateStr(sim.openPos.entryTime), entrada: round(sim.openPos.entry), stopInicial: round(sim.openPos.stop) } : null,
-    evento
+    evento,
+    swapR50, filtroSwap, operable: filtroSwap !== 'bloquea'
   };
 }
 
 async function runBoard(deps) {
-  const board = { version: 1, generatedAt: Date.now(), engineVersion: deps.engineVersion, sistema: 'Canal 55/20, solo compras, stop 2.5 x ATR(20)', symbols: {}, notes: [] };
+  const board = {
+    version: 2, generatedAt: Date.now(), engineVersion: deps.engineVersion,
+    sistema: 'Canal 55/20, solo compras, stop 2.5 x ATR(20)',
+    sistemaRapido: 'Canal 20/10, solo compras, stop 2.5 x ATR(20) (solo XAUUSD y US500, campo rapido20_10)',
+    reglas: { topeRiesgoAbiertoPct: TOPE_RIESGO_ABIERTO_PCT, swapMaxR: SWAP_MAX_R, swapDiasRef: SWAP_DIAS_REF, cupoCriptoRelativo: CUPO_CRIPTO_REL },
+    symbols: {}, notes: []
+  };
   const symbols = deps.symbols || [];
   for (let i = 0; i < symbols.length; i++) {
     const sym = symbols[i];
@@ -249,10 +305,25 @@ async function runBoard(deps) {
       const a = deps.assets && deps.assets[sym];
       const pips = deps.spreadPips && deps.spreadPips[sym];
       const spreadPrice = a && pips ? pips * (a.pipSize || 0) : 0;
-      board.symbols[sym] = boardFor(candles, spreadPrice, a ? a.decimals : 2);
+      const dec = a ? a.decimals : 2;
+      const sw = swapDia(deps, sym);
+      const entry = boardFor(candles, spreadPrice, dec, BOARD_PARAMS, sw);
+      if (FOCUS_SYMBOLS.indexOf(sym) >= 0) entry.rapido20_10 = boardFor(candles, spreadPrice, dec, FAST_PARAMS, sw);
+      board.symbols[sym] = entry;
     }
     if (i < symbols.length - 1 && deps.sleep) await deps.sleep(12000);
   }
+  // Riesgo relativo por activo. BTC y ETH son la misma apuesta: comparten un unico cupo (CUPO_CRIPTO_REL).
+  const criptoActivas = CRYPTO_SYMBOLS.filter(s => {
+    const b = board.symbols[s];
+    return b && (b.estadoSistema === 'comprado' || b.evento === 'ENTRADA') && b.filtroSwap !== 'bloquea';
+  });
+  Object.keys(board.symbols).forEach(sym => {
+    const base = RIESGO_REL[sym] != null ? RIESGO_REL[sym] : 1;
+    board.symbols[sym].riesgoRelativo = CRYPTO_SYMBOLS.indexOf(sym) >= 0
+      ? +(Math.min(base, CUPO_CRIPTO_REL) / Math.max(1, criptoActivas.length)).toFixed(2)
+      : base;
+  });
   return board;
 }
 
