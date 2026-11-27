@@ -135,9 +135,7 @@
   .asset-pill.active{background:linear-gradient(135deg,#06b6d4,#0891b2);border-color:transparent;color:#fff}
   .asset-pill-count{font-size:0.68rem;background:rgba(255,255,255,0.15);padding:1px 6px;border-radius:8px}
   .asset-summary-title{font-size:0.8rem;font-weight:700;color:#38bdf8;margin-bottom:8px}
-  /* Desglose visual por activo (reemplaza al selector con click): todos los activos
-     con actividad en el período se muestran juntos, cada uno con sus estrategias como
-     mini-barras ganadas/perdidas — sin necesidad de tocar nada para verlas todas. */
+  /* Desglose visual por activo: todos los activos con actividad en el período se muestran juntos, cada uno con sus estrategias como mini-barras ganadas/perdidas. */
   .asset-block{background:#151d2b;border-radius:12px;border:1px solid #232f42;padding:12px 14px;margin-bottom:10px}
   .asset-block-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
   .asset-block-name{font-size:0.9rem;font-weight:800;color:#f8fafc;letter-spacing:0.3px}
@@ -153,6 +151,28 @@
   .strategy-bar-track{display:flex;height:7px;border-radius:4px;overflow:hidden;background:#0d1420}
   .strategy-bar-win{background:#4ade80}
   .strategy-bar-loss{background:#f87171}
+  /* (27/11) Tablero de tendencia diaria dentro de cada activo y panel de rentabilidad por estrategia */
+  .trend-card{background:#1a2332;border:1px solid #2d3a4f;border-radius:20px;margin:0 16px 16px;padding:16px}
+  .trend-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .trend-title{font-size:1rem;font-weight:700;color:#f8fafc}
+  .trend-state{padding:5px 12px;border-radius:10px;font-size:0.78rem;font-weight:700;background:#2d3a4f;color:#94a3b8}
+  .trend-state.in{background:rgba(34,197,94,0.15);color:#4ade80}
+  .trend-event{padding:10px 12px;border-radius:12px;font-size:0.85rem;font-weight:700;margin-bottom:8px;background:rgba(251,191,36,0.12);color:#fbbf24;border:1px solid rgba(251,191,36,0.3)}
+  .trend-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid #1e293b;font-size:0.82rem}
+  .trend-k{color:#94a3b8}
+  .trend-v{font-weight:700;text-align:right;font-family:'SF Mono',monospace;color:#e2e8f0}
+  .trend-v small{display:block;font-weight:500;font-size:0.68rem;color:#64748b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+  .trend-v.ok{color:#4ade80}
+  .trend-v.bad{color:#f87171}
+  .trend-v.warn{color:#fbbf24}
+  .trend-fast{margin-top:10px;padding-top:8px;border-top:1px dashed #2d3a4f}
+  .trend-fast-title{font-size:0.78rem;font-weight:700;color:#38bdf8;margin-bottom:2px}
+  .trend-note{font-size:0.7rem;color:#64748b;margin:10px 16px 0;line-height:1.5}
+  .profit-box{background:#1a2332;border:1px solid #2d3a4f;border-radius:14px;padding:6px 14px;margin:0 16px 8px}
+  .profit-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #1e293b;font-size:0.75rem}
+  .profit-row:first-child{border-top:none}
+  .profit-name{color:#cbd5e1;font-weight:600}
+  .profit-val{color:#94a3b8;font-weight:600;text-align:right;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -182,29 +202,27 @@
 </div>
 <div class="period-list" id="periodList"></div>
 
+<div class="section-label-hist">Rentabilidad por estrategia</div>
+<div id="profit"></div>
+
 <div class="last-updated" id="status">Cargando...</div>
 
 <script>
-// (20/9) Activos vivos de la app: BTCUSD/ETHUSD salieron. HISTORY_ASSET_ORDER los conserva SOLO para
-// el historial por período, así lo operado antes con BTC/ETH sigue apareciendo en las estadísticas.
-const ASSET_ORDER = ['XAUUSD','EURUSD','US500','GBPUSD'];
-const HISTORY_ASSET_ORDER = ASSET_ORDER.concat(['BTCUSD','ETHUSD']);
+// (27/11) Los 4 activos de la app: XAUUSD y US500 con tendencia diaria + señales en vivo; BTCUSD y ETHUSD solo con
+// tendencia diaria (no están en el ciclo de 15 min). EURUSD y GBPUSD están pausados y ya no ocupan la pantalla principal.
+// HISTORY_ASSET_ORDER conserva todos los activos SOLO para el historial por período, así lo operado antes sigue en las estadísticas.
+const ASSET_ORDER = ['XAUUSD','US500','BTCUSD','ETHUSD'];
+const LIVE_ASSETS = ['XAUUSD','US500'];
+const HISTORY_ASSET_ORDER = ['XAUUSD','EURUSD','US500','GBPUSD','BTCUSD','ETHUSD'];
 let lastState = null;
 
 function fmt(n, d) { return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toFixed(d); }
 function fmtPips(p) { return (p === null || p === undefined) ? '' : Math.abs(p).toFixed(1) + ' pips'; }
-// Redondea porcentajes de confianza a un entero — antes se mostraban con hasta 14 decimales.
+// Redondea porcentajes de confianza a un entero (antes se mostraban con hasta 14 decimales).
 function fmtPct(p) { return (p === null || p === undefined || isNaN(p)) ? '0' : Math.round(p); }
 
-// Antes: new Date(x).toLocaleTimeString('es-AR') / .toLocaleString('es-AR') sin opciones.
-// Bug detectado: en algunos navegadores/Android, 'es-AR' se resuelve igual con formato
-// de 12 horas y sin mostrar "a.m./p.m.", así que cualquier hora de la tarde/noche (PM)
-// aparecía mostrando la hora "menos 12" sin ningún indicador — ej: 19:49 (7:49 PM) se
-// veía como "07:49", indistinguible de las 7:49 de la mañana. Esto hacía parecer que el
-// historial y las señales activas estaban desactualizados o mal fechados, cuando en
-// realidad el dato guardado (epoch ms) siempre fue correcto — era solo un problema de
-// cómo se mostraba en pantalla. Fix: forzar explícitamente hourCycle:'h23' (24 horas,
-// 00-23) en vez de confiar en que el navegador lo infiera solo del locale.
+// Hora en 24 h forzada (hourCycle:'h23'): en algunos navegadores 'es-AR' mostraba 12 horas sin a.m./p.m.
+// y las horas de la tarde parecían de la mañana. El dato guardado (epoch ms) siempre fue correcto.
 const TIME_OPTS = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
 const DATETIME_OPTS = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
 function fmtTime(ts) { return new Date(ts).toLocaleTimeString('es-AR', TIME_OPTS); }
@@ -223,13 +241,8 @@ async function setupPush() {
   const existing = await reg.pushManager.getSubscription();
   if (existing) {
     btn.classList.add('active');
-    // RE-SYNC: aunque el navegador ya tenga la suscripción guardada localmente, la
-    // volvemos a mandar al servidor cada vez que se abre la app. addSubscription() del
-    // lado del servidor es idempotente (no hace nada si el endpoint ya existe), así que
-    // esto no tiene costo — pero si el servidor perdió el registro (por ejemplo, un
-    // redeploy en Render que borró el disco antes de migrar a Supabase), esto lo repone
-    // solo, sin que el usuario tenga que notar que las notificaciones se cortaron y
-    // volver a tocar la campanita.
+    // RE-SYNC: se reenvía la suscripción al servidor cada vez que se abre la app (addSubscription() es
+    // idempotente). Si el servidor perdió el registro (por ejemplo, un redeploy), esto lo repone solo.
     fetch('/api/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(existing) }).catch(() => {});
   }
   btn.addEventListener('click', async () => {
@@ -244,16 +257,8 @@ async function setupPush() {
   });
 }
 
-// Sesiones de mercado forex: Sídney, Tokio, Londres, Nueva York. Horarios estándar
-// definidos en UTC (así se referencian siempre en la industria financiera, sin importar
-// desde qué país se mire), pero el chequeo usa la hora UTC real del dispositivo/servidor
-// para determinar abierto/cerrado — el resultado (abierto o cerrado) es el mismo sin
-// importar en qué huso horario esté quien lo mira, porque "las 14 UTC" son el mismo
-// instante en todo el mundo. Incluye el cierre completo de fin de semana: el mercado
-// forex global cierra el viernes ~22:00 UTC y no vuelve a abrir hasta el domingo
-// ~22:00 UTC (cuando arranca Sídney) — sin este chequeo, un domingo a la tarde
-// mostraría sesiones "abiertas" solo porque la hora del día coincide con su rango
-// habitual, aunque el mercado real todavía no haya operado nada esa semana.
+// Sesiones de mercado forex (Sídney, Tokio, Londres, Nueva York), definidas en UTC. Incluye el cierre de
+// fin de semana: viernes ~22:00 UTC hasta domingo ~22:00 UTC, para no mostrar sesiones "abiertas" de más.
 const FOREX_SESSIONS = [
   { name: 'Sídney', openUTC: 22, closeUTC: 7 },
   { name: 'Tokio', openUTC: 0, closeUTC: 9 },
@@ -291,32 +296,88 @@ function renderPriceCard(symbol) {
   </div>`;
 }
 
-// Antes SMC tenía su propia tarjeta grande (renderSignalCard) y las 7 estrategias
-// independientes compartían una versión chica aparte (renderCustomSignals), debajo de
-// esa. (19/8: SMC se eliminó del motor por completo — ver engine.js v4.5 — así que ahora
-// las 8 tarjetas de abajo son todas de estrategias independientes, con el mismo peso.)
-// Ahora hay una sola función que arma la tarjeta, igual para las 8: el título cambia,
-// los datos reales que difieren entre estrategias se muestran si existen y se omiten
-// si no, pero la estructura (entrada/SL/TP1/TP2/RR/estado) es idéntica.
-// FIX (11/9): lista alineada 1:1 con CONFIG.ENABLED_STRATEGIES real de engine.js (8
-// estrategias activas). Antes tenía 3 keys apagadas (price_action_rsi_ema, rsi_divergence,
-// eth_vwap_scalp) y la key vieja 'ny_open_kill_zone' (renombrada a 'kill_zone_ny' el 30/8),
-// y le faltaban las 3 estrategias activas agregadas entre el 29/8 y el 10/9
-// (eth_momentum_breakout, session_breakout_vwap, session_false_breakout) — esas señales
-// llegaban por push pero no tenían tarjeta porque su key no estaba en esta lista.
-// (20/9) Alineada 1:1 con CONFIG.ENABLED_STRATEGIES de engine.js: 3 activas. Las demás (incluidas
-// las 3 eliminadas del código el 16/9 y las 2 de crypto apagadas el 20/9) pasaron a
-// LEGACY_STRATEGY_LABELS: su label sigue resolviéndose en el historial, sin dibujar tarjetas vacías.
+// ---------------------------------------------------------
+// (27/11) TABLERO DE TENDENCIA DIARIA: lee state.diagnostics.trendBoard (lo calcula trend-backtest.js una vez al día,
+// 00:35 UTC). Sistema canal 55/20, solo compras, stop 2,5 ATR; XAUUSD y US500 suman el 20/10 (campo rapido20_10).
+// Solo muestra y avisa: la operación se hace a mano en MT5.
+// ---------------------------------------------------------
+const TREND_FOCUS = ['XAUUSD', 'US500'];
+const TREND_CRIPTO = ['BTCUSD', 'ETHUSD'];
+// Swap largo por noche en unidades de precio por unidad (costo positivo). Referencia Exness de terceros (26/11): confirmar en MT5.
+const SWAP_NOCHE = { XAUUSD: 0, US500: 1.48, BTCUSD: 13.41, ETHUSD: 0.378 };
+const SWAP_MAX_R = 0.15, SWAP_DIAS = 50, STOP_ATR = 2.5;
+
+function fmtN(n, d) { return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function trendRow(k, v, sub, cls) {
+  return `<div class="trend-row"><span class="trend-k">${k}</span><span class="trend-v ${cls || ''}">${v}${sub ? `<small>${sub}</small>` : ''}</span></div>`;
+}
+function trendEventText(ev, rapido) {
+  const pref = rapido ? 'Aviso 20/10: ' : 'Aviso del sistema: ';
+  if (ev === 'ENTRADA') return pref + 'entrar a comprar mañana a la apertura';
+  if (ev === 'SALIDA') return pref + 'salir mañana a la apertura';
+  return pref + 'se tocó el stop';
+}
+function trendLevels(b) {
+  const falta = (b.entradaSiCierraSobre && b.cierre) ? (b.entradaSiCierraSobre / b.cierre - 1) * 100 : null;
+  return trendRow('Entra si cierra sobre', fmtN(b.entradaSiCierraSobre, 2), falta !== null ? 'Le falta subir ' + fmtN(falta, 1) + '%' : '')
+       + trendRow('Sale si cierra bajo', fmtN(b.salidaSiCierraBajo, 2));
+}
+function trendSwapRow(sym, b) {
+  let r = b.swapR50;
+  if ((r === null || r === undefined) && SWAP_NOCHE[sym] !== undefined && b.atr20) r = SWAP_NOCHE[sym] * SWAP_DIAS / (STOP_ATR * b.atr20);
+  if (r === null || r === undefined) return trendRow('Swap de ' + SWAP_DIAS + ' días', 'Sin dato', '', 'warn');
+  const ok = r <= SWAP_MAX_R;
+  return trendRow('Swap de ' + SWAP_DIAS + ' días', fmtN(r, 2) + ' R', ok ? 'Pasa el filtro (máximo ' + SWAP_MAX_R + ' R)' : 'No pasa el filtro: se come la ventaja', ok ? 'ok' : 'bad');
+}
+// BTC y ETH son la misma apuesta: comparten un solo cupo de riesgo (medio riesgo entre los dos).
+function trendRiesgo(sym, board) {
+  const b = board[sym];
+  if (b.riesgoRelativo !== null && b.riesgoRelativo !== undefined) return b.riesgoRelativo;
+  if (TREND_CRIPTO.indexOf(sym) < 0) return 1;
+  const act = TREND_CRIPTO.filter(s => board[s] && (board[s].estadoSistema === 'comprado' || board[s].evento === 'ENTRADA')).length;
+  return 0.5 / Math.max(1, act);
+}
+function renderTrendCard(symbol) {
+  const tb = lastState && lastState.diagnostics && lastState.diagnostics.trendBoard;
+  const board = tb && tb.symbols;
+  const b = board && board[symbol];
+  if (!b) {
+    return `<div class="trend-card"><div class="trend-top"><span class="trend-title">Tendencia diaria</span></div>
+      <div class="period-empty">El tablero todavía no tiene datos de este activo (se calcula todos los días a las 00:35 UTC).</div></div>`;
+  }
+  const dentro = b.estadoSistema === 'comprado';
+  let h = `<div class="trend-card"><div class="trend-top"><span class="trend-title">Tendencia diaria 55/20</span><span class="trend-state ${dentro ? 'in' : ''}">${dentro ? 'Comprado' : 'Fuera'}</span></div>`;
+  if (b.evento) h += `<div class="trend-event">${trendEventText(b.evento, false)}</div>`;
+  h += trendRow('Cierre del ' + (b.fecha || '--'), fmtN(b.cierre, 2));
+  h += trendLevels(b);
+  h += trendRow('Stop sugerido', fmtN(b.stopSugerido, 2), b.stopDistanciaPct !== null && b.stopDistanciaPct !== undefined ? fmtN(b.stopDistanciaPct, 1) + '% del precio' : '');
+  if (dentro && b.posicionSistema) h += trendRow('Posición del sistema', 'Desde ' + b.posicionSistema.desde, 'Entrada ' + fmtN(b.posicionSistema.entrada, 2) + ' · stop inicial ' + fmtN(b.posicionSistema.stopInicial, 2));
+  h += trendSwapRow(symbol, b);
+  h += trendRow('Riesgo por operación', 'x' + fmtN(trendRiesgo(symbol, board), 2), TREND_CRIPTO.indexOf(symbol) >= 0 ? 'BTC y ETH comparten un solo cupo' : 'Riesgo normal');
+  if (TREND_FOCUS.indexOf(symbol) >= 0 && b.rapido20_10) {
+    const r = b.rapido20_10;
+    h += `<div class="trend-fast"><div class="trend-fast-title">Sistema rápido 20/10 · ${r.estadoSistema === 'comprado' ? 'Comprado' : 'Fuera'}</div>`;
+    if (r.evento) h += `<div class="trend-event">${trendEventText(r.evento, true)}</div>`;
+    h += trendLevels(r) + '</div>';
+  }
+  return h + '</div>';
+}
+function renderTrendNote() {
+  return '<div class="trend-note">Tendencia diaria: canal 55/20, solo compras, stop 2,5 ATR. Se opera a mano en MT5: la entrada y la salida se ejecutan al abrir el día siguiente a la señal. BTCUSD y ETHUSD no tienen señales en vivo de 15 min, solo este tablero.</div>';
+}
+
+// Todas las estrategias vivas tienen su tarjeta. (19/8: SMC se eliminó del motor; las tarjetas son todas
+// de estrategias independientes con la misma estructura: entrada/SL/TP1/TP2/RR/estado.)
+// Lista alineada 1:1 con CONFIG.ENABLED_STRATEGIES de engine.js. (27/11) Se suma london_open_retest, que estaba activa pero sin tarjeta.
+// Las apagadas o renombradas pasan a LEGACY_STRATEGY_LABELS: su label sigue resolviéndose en el historial sin dibujar tarjetas vacías.
 const CUSTOM_STRATEGY_LIST = [
   { key: 'kill_zone_ny', label: 'Kill Zone Apertura NY' },
   { key: 'supply_demand', label: 'Supply and Demand' },
-  { key: 'session_breakout_vwap', label: 'Session Breakout VWAP' }
+  { key: 'session_breakout_vwap', label: 'Session Breakout VWAP' },
+  { key: 'london_open_retest', label: 'London Open Retest' }
 ];
 
-// Keys que ya no generan señales nuevas (apagadas manualmente o renombradas) pero que
-// pueden seguir apareciendo en historial/breakdown de períodos pasados — se mantienen
-// separadas de CUSTOM_STRATEGY_LIST para que strategyLabel() siga resolviendo su label
-// en datos viejos, sin que vuelvan a dibujar una tarjeta en vivo que nunca va a llenarse.
+// Keys que ya no generan señales nuevas pero pueden aparecer en historial/breakdown de períodos pasados.
 const LEGACY_STRATEGY_LABELS = [
   { key: 'smc', label: 'Smart Money Concepts (SMC)' },
   { key: 'ny_open_kill_zone', label: 'Kill Zone Apertura NY' }, // key vieja, renombrada 30/8
@@ -354,23 +415,16 @@ function renderStrategySlot(title, d) {
     </div>`;
   }
 
-  // FIX (11/9, revertido el mismo día a pedido de Soy): se había agregado esta
-  // tarjeta informativa para señales por debajo del umbral de confianza. Conclusión
-  // tras usarla en producción: no aporta nada operable, solo ocupa espacio en el
-  // panel que debería mostrar únicamente señales confirmadas — el dato de
-  // diagnóstico (belowConfidenceThreshold) sigue disponible en /api/state para
-  // cuando haga falta investigar algo puntual, pero ya no compite visualmente con
-  // las señales reales acá.
+  // (11/9) Las señales por debajo del umbral de confianza no se muestran: no aportan nada operable. El dato
+  // (belowConfidenceThreshold) sigue disponible en /api/state para diagnóstico.
 
-  // Señal activa — misma estructura para las 8 estrategias independientes.
+  // Señal activa — misma estructura para todas las estrategias.
   const s = d.frozen;
   const isLong = s.type === 'long';
   const dec = s.decimals;
   const cur = d.currentPrice;
-  // FIX (badge TP2 distinto): engine.js ahora manda hitTP2 además de hitTP/hitTP1.
-  // Prioridad de badges cuando hay más de uno true: SL primero (la señal falló, incluso
-  // si había tocado TP1 antes), después TP2 (objetivo completo), después TP1 (objetivo
-  // parcial, para las estrategias con tp2 la señal sigue activa esperando TP2).
+  // Prioridad de badges cuando hay más de uno true: SL primero (la señal falló, incluso si había tocado TP1),
+  // después TP2 (objetivo completo), después TP1 (objetivo parcial).
   let resolvedBadge = '';
   if (d.hitSL) resolvedBadge = '<span class="badge-resolved loss">🛑 SL alcanzado</span>';
   else if (d.hitTP2) resolvedBadge = '<span class="badge-resolved win">🎯 TP2 alcanzado</span>';
@@ -387,17 +441,12 @@ function renderStrategySlot(title, d) {
     </div>`;
   }
 
-  // Estos 4 badges eran exclusivos de la señal SMC (SignalEngine.build calculaba
-  // tendencia, confluencia y kill zone; confianza era un score 0-100), eliminada del
-  // motor el 19/8. Las 8 estrategias independientes no los calculan — cuando no
-  // existen, el badge simplemente no se muestra, en vez de forzar un valor falso.
-  // (Se dejan los campos/CSS por si en el futuro alguna estrategia agrega badges
-  // propios equivalentes.)
+  // Badges heredados de SMC (eliminada el 19/8): si la estrategia no los calcula, el badge no se muestra.
   const confBadge = s.confidence != null ? `<span class="badge-active">Confianza ${fmtPct(s.confidence)}%</span>` : '';
   const trendBadge = s.trend ? `<span class="badge-trend ${s.trend === 'bullish' ? 'bullish' : 'bearish'}">${s.trend === 'bullish' ? '📈 Tendencia alcista' : '📉 Tendencia bajista'}</span>` : '';
   const confluenceBadge = s.isConfluence !== undefined ? (s.isConfluence ? `<span class="badge-smc">🔗 Confluencia (${s.strategyLabels.length})</span>` : '<span class="badge-smc">🎯 Individual</span>') : '';
   const killZoneBadge = s.killZone ? '<span class="badge-smc">🕐 Kill Zone</span>' : '';
-  // NUEVO (20/9): modo sombra (US500/GBPUSD juntando muestra LIVE) — se ve la señal pero NO es para operar.
+  // (20/9) Modo sombra (US500/GBPUSD juntando muestra LIVE): se ve la señal pero NO es para operar.
   const shadowBadge = s.shadow ? '<span class="badge-smc">👻 SOMBRA · no operar, juntando muestra</span>' : '';
 
   return `<div class="signal-card ${isLong ? 'long' : 'short'}">
@@ -424,27 +473,20 @@ function renderStrategySlot(title, d) {
   </div>`;
 }
 
-// Arma las tarjetas de las 8 estrategias independientes, pero solo muestra las que
-// tienen una señal activa lista para operar — ninguna se deja fija en pantalla por
-// default. Si ninguna de las 8 tiene señal, un único mensaje limpio en vez de 8
-// tarjetas "esperando" ocupando lugar sin aportar nada operable.
+// Arma las tarjetas de las estrategias independientes, pero solo muestra las que tienen una señal activa lista
+// para operar. Si ninguna tiene señal, un único mensaje limpio en vez de tarjetas "esperando".
 function renderAllStrategyCards(symbol) {
   const customBySymbol = (lastState.customSignals && lastState.customSignals[symbol]) || {};
 
   const slots = CUSTOM_STRATEGY_LIST.map(strat => ({ title: strat.label, d: customBySymbol[strat.key] || null }));
 
-  // Estados especiales (mercado cerrado / sin datos) sí se muestran, aunque no sean una señal
-  // operable — el usuario necesita saber por qué no hay nada. FIX (20/9): antes el estado especial
-  // de UNA estrategia tapaba las señales activas de las otras (return inmediato); ahora una señal
-  // en curso siempre gana y el estado especial solo aparece si no hay ninguna.
+  // Estados especiales (mercado cerrado / sin datos) sí se muestran para saber por qué no hay nada, pero (20/9)
+  // una señal en curso siempre gana: el estado especial solo aparece si no hay ninguna.
   const specialSlot = slots.find(s => s.d && (s.d.type === 'market-closed' || s.d.type === 'no-data'));
   const hasLiveSlot = slots.some(s => s.d && s.d.frozen);
   if (specialSlot && !hasLiveSlot) return renderStrategySlot(specialSlot.title, specialSlot.d);
 
-  // FIX (11/9, revertido el mismo día): volvió a filtrar solo por señal confirmada
-  // (d.frozen). Se había sumado d.belowConfidenceThreshold acá mismo día, pero en
-  // producción terminó llenando el panel de "casi señales" sin nada operable —
-  // ver comentario en renderStrategySlot. El dato sigue en /api/state, no acá.
+  // Solo señales confirmadas (d.frozen).
   const displaySlots = slots.filter(s => s.d && s.d.frozen);
   if (!displaySlots.length) {
     return `<div class="signal-card no-signal">
@@ -455,18 +497,16 @@ function renderAllStrategyCards(symbol) {
   return `<div class="strategies-list">${displaySlots.map(s => renderStrategySlot(s.title, s.d)).join('')}</div>`;
 }
 
-// v4.9 (27/8): función renderAutoTune() retirada a pedido de Soy (punto 11 del
-// orden de trabajo) — solo se sacó el bloque visual de la UI. La lógica de
-// auto-tune en sí (state.autoConfidenceThreshold, persistida en engine.js/Supabase)
-// sigue funcionando igual en el backend, no se tocó nada ahí.
+// v4.9 (27/8): renderAutoTune() retirada de la UI a pedido de Soy; la lógica de auto-tune del backend no se tocó.
 
-// Un bloque completo por activo: título, precio, tarjeta de señal y auto-tune. Los 4 se
-// concatenan uno debajo del otro, así se ven todos sin tener que elegir una pestaña.
+// Un bloque por activo: título, precio, tendencia diaria y, en los activos del ciclo en vivo, las señales de 15 min.
 function renderAssetBlock(symbol) {
+  const live = LIVE_ASSETS.indexOf(symbol) >= 0;
   return `<div class="asset-block" id="block-${symbol}">
     <div class="asset-block-header"><span class="asset-block-title">${symbol}</span></div>
     ${renderPriceCard(symbol)}
-    ${renderAllStrategyCards(symbol)}
+    ${renderTrendCard(symbol)}
+    ${live ? renderAllStrategyCards(symbol) : ''}
   </div>
   <div class="divider"></div>`;
 }
@@ -475,12 +515,8 @@ function renderHistory() {
   const el = document.getElementById('history');
   const hist = lastState.history || [];
   if (!hist.length) { el.innerHTML = '<div class="history-empty">Todavía no hay historial.</div>'; return; }
-  // Bug encontrado 9/8: el array llega desde el servidor ordenado de la señal más
-  // vieja a la más nueva (no al revés como se asumía). slice(0,15) agarraba siempre
-  // las 15 PRIMERAS, es decir las más viejas del array completo — por eso el panel
-  // se veía "clavado" en señales de hace días aunque el motor siguiera generando
-  // señales nuevas normalmente. Fix: tomar las últimas 15 (las más recientes) y
-  // darlas vuelta para mostrar la más nueva arriba de todo.
+  // El array llega del servidor de la señal más vieja a la más nueva: se toman las últimas 15 y se invierten
+  // para mostrar la más nueva arriba (9/8: antes se tomaban las 15 más viejas y el panel parecía clavado).
   el.innerHTML = hist.slice(-15).reverse().map(h => {
     const dec = h.decimals ?? 2;
     const resultBadge = h.result === 'win' ? '✅ Ganó' : h.result === 'loss' ? '🛑 Perdió' : h.result === 'expired' ? '⌛ Expiró (sin datos)' : '⏳ En curso';
@@ -506,7 +542,7 @@ function renderHistory() {
 }
 
 function render() {
-  document.getElementById('app').innerHTML = renderSessionsBar() + ASSET_ORDER.map(sym => renderAssetBlock(sym)).join('');
+  document.getElementById('app').innerHTML = renderSessionsBar() + renderTrendNote() + ASSET_ORDER.map(sym => renderAssetBlock(sym)).join('');
   renderHistory();
 }
 
@@ -521,11 +557,8 @@ async function refresh() {
 }
 
 // ---------------------------------------------------------
-// Historial navegable por día/semana/mes. Solo lectura: consume
-// /api/history/days y /api/history/:period/:date (server.js), que a su vez leen
-// los keys closed_signals:YYYY-MM-DD que engine.js escribe cuando una señal se
-// resuelve win/loss. Arranca vacío desde que se desplegó este cambio — los días
-// anteriores no tienen datos, es esperado.
+// Historial navegable por día/semana/mes. Solo lectura: consume /api/history/days y /api/history/:period/:date
+// (server.js), que leen los keys closed_signals:YYYY-MM-DD que engine.js escribe cuando una señal se resuelve win/loss.
 // ---------------------------------------------------------
 let currentPeriod = 'day';
 let closedDays = []; // YYYY-MM-DD ascendente, viene de /api/history/days
@@ -562,9 +595,8 @@ async function fetchPeriodSummary(period, anchorDate) {
   return fetch(`/api/history/${period}/${anchorDate}`).then(r => r.json());
 }
 
-// Torta Ganadas/Perdidas en SVG (donut de dos colores): un círculo rojo de fondo
-// (representa el 100%) y encima un arco verde del largo proporcional a las ganadas —
-// lo que queda expuesto en rojo es la proporción de perdidas. Sin librería externa.
+// Torta Ganadas/Perdidas en SVG (donut de dos colores): círculo rojo de fondo (100%) y encima un arco verde
+// proporcional a las ganadas. Sin librería externa.
 function pieChartSvg(wins, losses) {
   const r = 46, circ = +(2 * Math.PI * r).toFixed(2);
   const total = wins + losses;
@@ -579,20 +611,12 @@ function pieChartSvg(wins, losses) {
   </svg>`;
 }
 
-// Desglose por activo dentro del período (operaciones/ganadas/perdidas/winrate por
-// estrategia). Se ordena por cantidad de operaciones (no por % de aciertos): con pocas
-// muestras un 100% no es comparable a un 75% con muchas operaciones, así que se muestra
-// primero lo que tiene más volumen y el winrate de cada una queda visible al lado — sin
-// forzar un ranking de "mejor/peor" (ver preferencia del usuario, todavía no hay un
-// mínimo de operaciones definido para eso).
-// Una fila de estrategia = mini-barra horizontal ganadas(verde)/perdidas(rojo),
-// proporcional a esa estrategia. Reemplaza a la fila de solo texto: de un vistazo
-// se ve qué estrategia ganó o perdió más, sin tener que leer cada número.
+// Una fila de estrategia = mini-barra horizontal ganadas(verde)/perdidas(rojo). Se ordena por cantidad de
+// operaciones (no por % de aciertos): con pocas muestras un 100% no es comparable a un 75% con muchas operaciones.
 function strategyBarRow(r) {
   const winPct = r.count ? +((r.wins / r.count) * 100).toFixed(1) : 0;
   const lossPct = 100 - winPct;
-  // FIX (25/9): winrate solo no dice si la estrategia rinde — se agrega el R total
-  // (rentabilidad real, ya calculado en el backend) al lado del %.
+  // (25/9) Se muestra el R total (rentabilidad real) al lado del %: el winrate solo no dice si la estrategia rinde.
   const rClass = (r.totalR ?? 0) >= 0 ? 'positive' : 'negative';
   const rText = r.totalR !== null && r.totalR !== undefined
     ? ` · <span class="${rClass}">${r.totalR > 0 ? '+' : ''}${r.totalR}R</span>` : '';
@@ -608,14 +632,11 @@ function strategyBarRow(r) {
   </div>`;
 }
 
-// Un bloque por activo, con su propio winrate y todas sus estrategias como
-// mini-barras — se muestran TODOS los activos con actividad juntos, sin click.
-// (Nombre distinto a renderAssetBlock(symbol), que ya existe para las tarjetas
-// en vivo del dashboard — mismo nombre las hubiera pisado entre sí.)
+// Un bloque por activo dentro del período, con su winrate, su R y todas sus estrategias como mini-barras.
+// (Nombre distinto a renderAssetBlock(symbol), que arma las tarjetas en vivo: el mismo nombre las hubiera pisado.)
 function renderPeriodAssetBlock(sym, assetSummary) {
   const rows = [...assetSummary.strategyBreakdown].sort((a, b) => b.count - a.count);
   const wrClass = assetSummary.winRate >= 50 ? 'positive' : 'negative';
-  // FIX (25/9): rentabilidad real del activo en el período, no solo winrate.
   const rClass = (assetSummary.totalR ?? 0) >= 0 ? 'positive' : 'negative';
   const rText = assetSummary.totalR !== null && assetSummary.totalR !== undefined
     ? ` · <span class="${rClass}">${assetSummary.totalR > 0 ? '+' : ''}${assetSummary.totalR}R</span>` : '';
@@ -629,24 +650,20 @@ function renderPeriodAssetBlock(sym, assetSummary) {
   </div>`;
 }
 
-// (30/10) Antes renderPeriodDetail() escribía el resumen en un único #periodDetail al final de TODA la
-// lista (quedaba lejos de lo que se tocaba). Ahora esta función solo DEVUELVE el HTML del período y cada
-// día/semana/mes lo muestra dentro de su propia pestaña desplegable (ver togglePeriodItem).
+// (30/10) buildPeriodDetailHtml() solo DEVUELVE el HTML del período; cada día/semana/mes lo muestra dentro de su
+// propia pestaña desplegable (ver togglePeriodItem).
 function buildPeriodDetailHtml(summary) {
   if (!summary || !summary.total) {
     return '<div class="period-detail"><div class="period-empty">Sin señales cerradas en este período.</div></div>';
   }
   const bySymbol = summary.bySymbol || {};
-  // Todos los activos con al menos 1 operación cerrada en el período, ordenados por
-  // volumen (más operaciones primero) — así lo más relevante queda arriba sin tener
-  // que buscarlo.
+  // Todos los activos con al menos 1 operación cerrada en el período, ordenados por volumen.
   const activeAssets = HISTORY_ASSET_ORDER
     .filter(sym => bySymbol[sym] && bySymbol[sym].total)
     .sort((a, b) => bySymbol[b].total - bySymbol[a].total);
 
   const wrClass = summary.winRate >= 50 ? 'positive' : 'negative';
-  // FIX (25/9): rentabilidad real del período completo (todos los activos), la pieza
-  // que faltaba junto al winrate.
+  // (25/9) Rentabilidad real del período completo, junto al winrate.
   const rClass = (summary.totalR ?? 0) >= 0 ? 'positive' : 'negative';
   const rText = summary.totalR !== null && summary.totalR !== undefined
     ? `${summary.totalR > 0 ? '+' : ''}${summary.totalR}R` : '—';
@@ -667,8 +684,8 @@ function buildPeriodDetailHtml(summary) {
   </div>`;
 }
 
-// Abre/cierra una pestaña (día, semana o mes). El detalle se pide al servidor la primera vez que se abre
-// y queda guardado en esa pestaña; en el encabezado se muestra el resumen (operaciones, G/P y R).
+// Abre/cierra una pestaña (día, semana o mes). El detalle se pide al servidor la primera vez que se abre y queda
+// guardado en esa pestaña; en el encabezado se muestra el resumen (operaciones, G/P y R).
 async function togglePeriodItem(item, period, anchorDate) {
   const body = item.querySelector('.period-item-body');
   const willOpen = !item.classList.contains('open');
@@ -773,8 +790,33 @@ async function loadClosedDaysAndRenderPeriodList() {
   renderPeriodList();
 }
 
+// ---------------------------------------------------------
+// (27/11) Rentabilidad por estrategia: consume /api/profitability. Muestra las combinaciones activo + estrategia con
+// muestra suficiente (minSample) ordenadas por R total. Incluye resultados históricos de estrategias y activos ya
+// apagados y datos precargados: es orientativo, no sirve para juzgar a BTC ni a ETH.
+// ---------------------------------------------------------
+async function loadProfitability() {
+  const el = document.getElementById('profit');
+  try {
+    const p = await fetch('/api/profitability').then(r => r.json());
+    const q = (p.qualified || []).slice().sort((a, b) => b.totalR - a.totalR);
+    if (!q.length) { el.innerHTML = '<div class="history-empty">Todavía no hay combinaciones con muestra suficiente.</div>'; return; }
+    const rows = q.map(r => {
+      const cls = r.totalR >= 0 ? 'positive' : 'negative';
+      return `<div class="profit-row"><span class="profit-name">${r.symbol} · ${strategyLabel(r.strategy)}</span><span class="profit-val">${r.wins}G/${r.losses}P · ${r.winRate}% · <span class="${cls}">${r.totalR > 0 ? '+' : ''}${r.totalR}R</span></span></div>`;
+    }).join('');
+    const pocas = (p.unqualified || []).length;
+    el.innerHTML = `<div class="profit-box">${rows}</div>
+      <div class="trend-note">Solo combinaciones con al menos ${p.minSample} operaciones${pocas ? ` (otras ${pocas} tienen muestra insuficiente)` : ''}. Incluye resultados históricos de estrategias y activos ya apagados: orientativo.</div>`;
+  } catch (e) {
+    el.innerHTML = '<div class="history-empty">No se pudo cargar la rentabilidad.</div>';
+  }
+}
+
 setupPeriodTabs();
 loadClosedDaysAndRenderPeriodList();
+loadProfitability();
+setInterval(loadProfitability, 300000);
 
 setupPush();
 refresh();
