@@ -1142,7 +1142,257 @@ let state = {
 // manuales). El problema: CONFIG es un objeto en memoria que se resetea a sus valores
 // fijos en cada arranque del proceso, así que en cada redeploy (Render manda SIGTERM y
 // levanta un proceso nuevo) la desactivación automática se "olvidaba" y la estrategia
-// volvía a generar señales en ese activo, aunque state.autoD
+// volvía a generar señales en ese activo, aunque state.autoDisabledStrategies siguiera
+// recordando (y el panel siguiera mostrando) que había sido auto-apagada. Ahora, apenas
+// arranca el proceso, se vuelve a aplicar sobre CONFIG.DISABLED_STRATEGIES_BY_SYMBOL
+// cada combinación que sigue registrada en autoDisabledStrategies, sin tocar ni duplicar
+// las entradas manuales que ya estuvieran ahí.
+(() => {
+  // v4.8.28: con el circuit breaker apagado se levantan las desactivaciones automaticas que ya estaban
+  // guardadas (individuales, agregada y fases de prueba) para que esas combinaciones vuelvan a operar.
+  // No toca CONFIG.DISABLED_STRATEGIES_BY_SYMBOL (lista manual fija).
+  if (CONFIG.CIRCUIT_BREAKER && CONFIG.CIRCUIT_BREAKER.enabled === false) {
+    state.autoDisabledStrategies = {};
+    state.autoDisabledStrategiesAggregate = {};
+    state.reactivationTesting = {};
+    try {
+      localStorage.setItem('pt_auto_disabled_strategies', '{}');
+      localStorage.setItem('pt_auto_disabled_strategies_aggregate', '{}');
+      localStorage.setItem('pt_reactivation_testing', '{}');
+    } catch (e) {}
+    return;
+  }
+  // FIX (30/9): las combinaciones en fase de prueba de reactivación NO se re-apagan acá
+  // (antes sí, y la prueba quedaba trabada en 0 operaciones tras cada redeploy). Las
+  // entradas de prueba muertas (símbolo retirado / estrategia fuera de ENABLED) se limpian.
+  const _testing = state.reactivationTesting || {};
+  Object.keys(_testing).forEach(ck => {
+    const t = _testing[ck];
+    if (!t || !ASSETS[t.symbol] || !CONFIG.ENABLED_STRATEGIES.includes(t.key)) delete _testing[ck];
+  });
+  try { localStorage.setItem('pt_reactivation_testing', JSON.stringify(_testing)); } catch (e) {}
+  Object.values(state.autoDisabledStrategies || {}).forEach(({ symbol, key }) => {
+    if (!symbol || !key) return;
+    if (_testing[`${symbol}_${key}`]) return;
+    if (!CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol]) CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol] = [];
+    if (!CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol].includes(key)) {
+      CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol].push(key);
+    }
+  });
+  // FIX (18/9, auditoría completa — bug confirmado, el mismo anotado el 28/8 y todavía
+  // sin corregir): este bloque reaplicaba las desactivaciones automáticas INDIVIDUALES
+  // (state.autoDisabledStrategies) sobre CONFIG.DISABLED_STRATEGIES_BY_SYMBOL al
+  // arrancar, pero no existía el equivalente para las AGREGADAS
+  // (state.autoDisabledStrategiesAggregate) — la misma razón de ser (CONFIG vive en
+  // memoria y se resetea en cada redeploy de Render). Si el circuit breaker agregado
+  // se disparaba y después había un redeploy, la estrategia volvía a operar en los 4
+  // símbolos sin aviso, mientras /api/state seguía mostrando la desactivación agregada
+  // como vigente — falsa sensación de seguridad. Corregido acá con el mismo patrón.
+  Object.values(state.autoDisabledStrategiesAggregate || {}).forEach(({ key }) => {
+    if (!key) return;
+    Object.keys(ASSETS || {}).forEach(symbol => {
+      if (!CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol]) CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol] = [];
+      if (!CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol].includes(key)) {
+        CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[symbol].push(key);
+      }
+    });
+  });
+})();
+
+// FIX (1/9): state.autoConfidenceThreshold se calculaba en runAutoTune() desde hace
+// tiempo pero nunca se leía en ningún lado (ver FIX 31/8 en resolveCustomSignal, que
+// recién lo conectó). Mientras estuvo desconectado, escaló sin ningún control hasta
+// CONFIG.AUTO_TUNE.maxThreshold (90) en los 4 símbolos a la vez — un valor que nunca
+// fue validado contra operaciones reales, se acumuló en el vacío. No representa una
+// decisión informada del sistema operando: es ruido de un gate que corrió ciego.
+// Reset único a CONFIG.CONFIDENCE_THRESHOLD (70) la primera vez que corre este código
+// tras el deploy — no toca autoTuneStats (winRate/expectancy siguen siendo datos
+// válidos, no se pierden), solo el umbral. Se marca con una key de una sola vez para
+// no resetear en cada redeploy futuro y dejar que vuelva a evolucionar desde acá con
+// el gate ya realmente conectado.
+// FIX (09/9): segundo reset manual. Tras el fix de rawExpectancy en runAutoTuneForKey,
+// los umbrales (76/70/74/76) quedaron sin cambios durante ~19h porque ninguna señal
+// cruzaba el umbral para convertirse en trade real -> cero cierres nuevos -> el
+// auto-tune no tenía datos frescos para bajarlos (loop cerrado: umbral alto bloquea
+// las señales que generarían la evidencia para bajar el umbral). Se fuerza el reset
+// a CONFIG.CONFIDENCE_THRESHOLD (70) una vez más para romper el estancamiento; no
+// toca autoTuneStats (winRate/expectancy previos se conservan), solo el umbral.
+// Nueva key de guardia (v2) para que corra una sola vez más sin repetirse en
+// redeploys futuros.
+if (!localStorage.getItem('pt_threshold_reset_v2')) {
+  const resetThreshold = {};
+  Object.keys(ASSETS).forEach(sym => { resetThreshold[sym] = CONFIG.CONFIDENCE_THRESHOLD; });
+  state.autoConfidenceThreshold = resetThreshold;
+  localStorage.setItem('pt_auto_threshold_v2', JSON.stringify(resetThreshold));
+  localStorage.setItem('pt_threshold_reset_v2', 'true');
+} else if (!localStorage.getItem('pt_threshold_reset_v1')) {
+  const resetThreshold = {};
+  Object.keys(ASSETS).forEach(sym => { resetThreshold[sym] = CONFIG.CONFIDENCE_THRESHOLD; });
+  state.autoConfidenceThreshold = resetThreshold;
+  localStorage.setItem('pt_auto_threshold_v2', JSON.stringify(resetThreshold));
+  localStorage.setItem('pt_threshold_reset_v1', 'true');
+}
+function getNow() { return new Date(); }
+
+// FIX (30/8): antes esta función calculaba la ventana en hora Argentina fija
+// (10:30-13:30 ARG), asumiendo un offset ARG=NY+1h que solo es correcto
+// mientras rige EDT (horario de verano de EE.UU., marzo-noviembre). Argentina
+// no tiene horario de verano, así que en temporada EST (noviembre-marzo) el
+// offset real pasa a ser 2h y la ventana se corría una hora, dejando de cubrir
+// bien 9:30-12:30 NY justo en esos meses. Mismo bug que ya se había corregido
+// en custom-strategies.js (ver getNYTimeParts) — acá se aplica el mismo
+// criterio: calcular directamente en America/New_York en vez de un offset fijo.
+// Renombrada de isArgKillZoneWindow a isKillZoneWindow porque ya no depende
+// de hora Argentina.
+function isKillZoneWindow(nowMs = Date.now()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false
+  }).formatToParts(new Date(nowMs));
+  const weekday = parts.find(p => p.type === 'weekday').value;
+  if (weekday === 'Sat' || weekday === 'Sun') return false;
+  const hour = parseInt(parts.find(p => p.type === 'hour').value, 10) % 24;
+  const minute = parseInt(parts.find(p => p.type === 'minute').value, 10);
+  const minutesNow = hour * 60 + minute;
+  return minutesNow >= (9 * 60 + 30) && minutesNow < (12 * 60 + 30);
+}
+// NUEVO v4.8.3 (22/9, ahorro de cupo Twelve Data — decisión del usuario: operar solo
+// Londres+NY en vez de casi 24hs). Mismo patrón que isKillZoneWindow: calculado en hora
+// NY directamente, sin offsets fijos. Ventana 3:00-17:00 NY cubre Londres (abre ~3am NY)
+// + Nueva York (cierra ~5pm NY) combinadas. Lunes a viernes. No toca ninguna estrategia
+// ni parámetro de entrada/SL/TP — solo decide si vale la pena pedirle datos al proveedor.
+// US500 no se restringe acá porque su propio horario NYSE (ver perfil us500_cash) ya es
+// más angosto que esta ventana.
+function isLondonNYSession(nowMs = Date.now()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: 'numeric', hour12: false
+  }).formatToParts(new Date(nowMs));
+  const weekday = parts.find(p => p.type === 'weekday').value;
+  if (weekday === 'Sat' || weekday === 'Sun') return false;
+  const hour = parseInt(parts.find(p => p.type === 'hour').value, 10) % 24;
+  const minute = parseInt(parts.find(p => p.type === 'minute').value, 10);
+  const minutesNow = hour * 60 + minute;
+  return minutesNow >= (3 * 60) && minutesNow < (17 * 60);
+}
+const ACTIVE_SESSION_PROFILES = ['forex', 'gold']; // US500 ya restringido por su propio horario NYSE
+function getDynamicRefreshIntervalMs() {
+  return isKillZoneWindow() ? CONFIG.DYNAMIC_REFRESH.killZoneIntervalMs : CONFIG.DYNAMIC_REFRESH.normalIntervalMs;
+}
+// NUEVO v4.8.7 (T1): duración de cada timeframe y helpers para evaluar solo velas cerradas.
+const TF_MS = { '5m': 5 * 60 * 1000, '15m': 15 * 60 * 1000, '1h': 60 * 60 * 1000 };
+// Devuelve las velas sin la última si esa todavía está abierta (apertura + timeframe > ahora).
+// Supone candle.time = hora de APERTURA en ms UTC (misma suposición que recordCandleAgeDiagnostic).
+// Solo la última vela puede estar abierta. No muta el array original.
+function getClosedCandles(candles, tf, nowMs = Date.now()) {
+  if (!candles || candles.length === 0) return candles || [];
+  const tfMs = TF_MS[tf] || TF_MS['15m'];
+  const last = candles[candles.length - 1];
+  return (last.time + tfMs > nowMs) ? candles.slice(0, -1) : candles;
+}
+// Próximo ciclo: el intervalo dinámico de siempre, pero nunca pasando del próximo cierre de
+// vela + CANDLE_ALIGN_OFFSET_MS. Así siempre hay un ciclo justo después de cada cierre.
+// Si el ciclo que acaba de terminar EMPEZÓ antes del punto alineado del último cierre (típico:
+// arrancó unos segundos antes del cierre y el ciclo de 4 activos duró ~45 s), los primeros
+// activos se evaluaron sobre la vela anterior: se repite enseguida en vez de esperar al próximo
+// sondeo (que en Kill Zone son 4 min). El ciclo repetido ya arranca después del punto alineado,
+// así que no se encadena.
+function getAlignedRefreshDelayMs(nowMs = Date.now(), cycleStartMs = null) {
+  const base = getDynamicRefreshIntervalMs();
+  const tfMs = TF_MS[state.currentTF] || TF_MS['15m'];
+  const lastClose = Math.floor(nowMs / tfMs) * tfMs;
+  if (cycleStartMs != null && cycleStartMs < lastClose + CONFIG.CANDLE_ALIGN_OFFSET_MS - 1000) return 5000;
+  const nextClose = (Math.floor(nowMs / tfMs) + 1) * tfMs;
+  const untilAligned = nextClose + CONFIG.CANDLE_ALIGN_OFFSET_MS - nowMs;
+  return Math.max(5000, Math.min(base, untilAligned));
+}
+
+function saveAutoTuneState() {
+  localStorage.setItem('pt_auto_threshold_v2', JSON.stringify(state.autoConfidenceThreshold));
+  localStorage.setItem('pt_auto_stats_v2', JSON.stringify(state.autoTuneStats));
+}
+
+function resetAutoTune() {
+  // FIX (11/9): las keys de autoConfidenceThreshold pasaron de ser por symbol
+  // a ser por symbol+estrategia (ver runAutoTune/resolveCustomSignal). Repoblar
+  // solo por symbol acá dejaba huérfanas las keys symbol_estrategia viejas con
+  // su valor anterior, sin resetear. Ahora se vacía todo el objeto: cualquier
+  // lookup que no encuentre su key cae a CONFIG.CONFIDENCE_THRESHOLD por el
+  // fallback ya existente en resolveCustomSignal/runAutoTuneForKey.
+  const obj = {};
+  state.autoConfidenceThreshold = obj; state.autoTuneStats = {}; state.patternStats = {};
+  localStorage.setItem('pt_auto_threshold_v2', JSON.stringify(obj));
+  localStorage.setItem('pt_auto_stats_v2', JSON.stringify({}));
+  localStorage.setItem('pt_pattern_stats', JSON.stringify({}));
+  renderAutoTuneStatus();
+  Object.keys(ASSETS).forEach(sym => renderAutoTuneStatus(sym));
+  refreshAllData(true);
+  BacktestEngine.runAll(true);
+}
+
+// (20/9) Twelve Data: el plan gratis tiene 800 créditos/día; el plan Grow no tiene tope diario
+// (sí 55 llamadas/min). Tras pasar a Grow, definir en Render la variable de entorno
+// TWELVEDATA_DAILY_LIMIT=none para sacar el freno interno. Sin variable = 800 (como antes).
+const TD_LIMIT_ENV = process.env.TWELVEDATA_DAILY_LIMIT;
+const TWELVEDATA_DAILY_LIMIT = (TD_LIMIT_ENV === undefined || TD_LIMIT_ENV === '') ? 800
+  : (String(TD_LIMIT_ENV).toLowerCase() === 'none' ? null : (parseInt(TD_LIMIT_ENV, 10) || 800));
+const PROVIDER_DAILY_LIMITS = { twelveData: TWELVEDATA_DAILY_LIMIT, finnhub: null, alphaVantage: 25, fmp: 250 };
+
+const htfFetchedAt = {}; // v4.8.7: última vez que se pidió cada symbol_tf al proveedor (cache HTF)
+
+const RequestTracker = {
+  todayKey() { return 'pt_req_count_' + new Date().toISOString().slice(0, 10); },
+  load() { try { return JSON.parse(localStorage.getItem(this.todayKey()) || '{}'); } catch (e) { return {}; } },
+  record(providerName) {
+    if (!providerName || !(providerName in PROVIDER_DAILY_LIMITS)) return;
+    const counts = this.load(); counts[providerName] = (counts[providerName] || 0) + 1;
+    try { localStorage.setItem(this.todayKey(), JSON.stringify(counts)); } catch (e) {}
+  },
+  getUsage(providerName) { const counts = this.load(); const used = counts[providerName] || 0; const limit = PROVIDER_DAILY_LIMITS[providerName]; return { used, limit, pct: limit ? used / limit : 0 }; }
+};
+
+// FIX (24/9): antes del 429 de GBPUSD confirmado en logs de Render, el único control de
+// cupo por minuto era REACTIVO (cooldown de 90s recién después de recibir el 429). El plan
+// Basic de Twelve Data permite 8 créditos/minuto (confirmado en su doc oficial) y el ciclo
+// pide, por símbolo, 1 crédito de cotización + 1 de velas base (+1 de velas HTF cuando no
+// está cacheada) — con 4 símbolos eso ya toca o supera 8 créditos en el mismo minuto. Como
+// GBPUSD siempre se evalúa último en el loop, era sistemáticamente el que se quedaba sin
+// cupo y caía a datos viejos (velas congeladas ~60min). Ahora se espacian los pedidos ANTES
+// de dispararlos en vez de perderlos: si ya se usaron 8 créditos del proveedor en los
+// últimos 60s, se espera lo que falta para que el más viejo salga de la ventana.
+const RATE_LIMIT_PER_MINUTE = { twelveData: 8 };
+const requestTimestamps = {};
+async function waitForRateLimit(providerName) {
+  const limit = RATE_LIMIT_PER_MINUTE[providerName];
+  if (!limit) return;
+  const windowMs = 60 * 1000;
+  const now = Date.now();
+  requestTimestamps[providerName] = (requestTimestamps[providerName] || []).filter(t => now - t < windowMs);
+  const timestamps = requestTimestamps[providerName];
+  if (timestamps.length >= limit) {
+    const waitMs = windowMs - (now - timestamps[0]) + 250;
+    if (waitMs > 0) {
+      console.log(`[rate-limit] ${providerName}: ${timestamps.length}/${limit} creditos usados en el ultimo minuto, esperando ${Math.round(waitMs / 1000)}s antes del proximo pedido`);
+      await sleep(waitMs);
+    }
+    const now2 = Date.now();
+    requestTimestamps[providerName] = requestTimestamps[providerName].filter(t => now2 - t < windowMs);
+  }
+  requestTimestamps[providerName].push(Date.now());
+}
+async function fetchWithTimeout(url, timeout = CONFIG.REQUEST_TIMEOUT, options = {}, providerName = null) {
+  if (providerName) await waitForRateLimit(providerName);
+  RequestTracker.record(providerName);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timeoutId); return response;
+  } catch (error) {
+    clearTimeout(timeoutId);
+    if (error.name === 'AbortError') throw new Error('Timeout: sin respuesta del proveedor');
+    throw error;
+  }
+}
+
 // ============================================================
 // HORARIOS DE MERCADO POR INSTRUMENTO (NUEVO 20/9)
 // ============================================================
