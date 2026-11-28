@@ -202,9 +202,6 @@
 </div>
 <div class="period-list" id="periodList"></div>
 
-<div class="section-label-hist">Rentabilidad por estrategia</div>
-<div id="profit"></div>
-
 <div class="last-updated" id="status">Cargando...</div>
 
 <script>
@@ -308,62 +305,67 @@ const SWAP_NOCHE = { XAUUSD: 0, US500: 1.48, BTCUSD: 13.41, ETHUSD: 0.378 };
 const SWAP_MAX_R = 0.15, SWAP_DIAS = 50, STOP_ATR = 2.5;
 
 function fmtN(n, d) { return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }); }
-function trendRow(k, v, sub, cls) {
-  return `<div class="trend-row"><span class="trend-k">${k}</span><span class="trend-v ${cls || ''}">${v}${sub ? `<small>${sub}</small>` : ''}</span></div>`;
-}
-function trendEventText(ev, rapido) {
-  const pref = rapido ? 'Aviso 20/10: ' : 'Aviso del sistema: ';
-  if (ev === 'ENTRADA') return pref + 'entrar a comprar mañana a la apertura';
-  if (ev === 'SALIDA') return pref + 'salir mañana a la apertura';
-  return pref + 'se tocó el stop';
-}
-function trendLevels(b) {
-  const falta = (b.entradaSiCierraSobre && b.cierre) ? (b.entradaSiCierraSobre / b.cierre - 1) * 100 : null;
-  return trendRow('Entra si cierra sobre', fmtN(b.entradaSiCierraSobre, 2), falta !== null ? 'Le falta subir ' + fmtN(falta, 1) + '%' : '')
-       + trendRow('Sale si cierra bajo', fmtN(b.salidaSiCierraBajo, 2));
-}
-function trendSwapRow(sym, b) {
-  let r = b.swapR50;
-  if ((r === null || r === undefined) && SWAP_NOCHE[sym] !== undefined && b.atr20) r = SWAP_NOCHE[sym] * SWAP_DIAS / (STOP_ATR * b.atr20);
-  if (r === null || r === undefined) return trendRow('Swap de ' + SWAP_DIAS + ' días', 'Sin dato', '', 'warn');
-  const ok = r <= SWAP_MAX_R;
-  return trendRow('Swap de ' + SWAP_DIAS + ' días', fmtN(r, 2) + ' R', ok ? 'Pasa el filtro (máximo ' + SWAP_MAX_R + ' R)' : 'No pasa el filtro: se come la ventaja', ok ? 'ok' : 'bad');
-}
 // BTC y ETH son la misma apuesta: comparten un solo cupo de riesgo (medio riesgo entre los dos).
 function trendRiesgo(sym, board) {
   const b = board[sym];
   if (b.riesgoRelativo !== null && b.riesgoRelativo !== undefined) return b.riesgoRelativo;
   if (TREND_CRIPTO.indexOf(sym) < 0) return 1;
-  const act = TREND_CRIPTO.filter(s => board[s] && (board[s].estadoSistema === 'comprado' || board[s].evento === 'ENTRADA')).length;
+  const act = TREND_CRIPTO.filter(s => board[s] && (board[s].estadoSistema === 'comprado' || board[s].evento === 'ENTRADA' || board[s].eventoEntrada)).length;
   return 0.5 / Math.max(1, act);
 }
-function renderTrendCard(symbol) {
+// Tarjeta de señal de tendencia: SOLO aparece cuando hay una entrada, una salida, un stop o una posición abierta del sistema.
+function trendSignalCard(symbol, e, board, sys) {
+  const dentro = e.estadoSistema === 'comprado';
+  const ev = e.evento || (e.eventoEntrada ? 'ENTRADA' : null);
+  if (!ev && !dentro) return '';
+  const entryN = sys === '55/20' ? 55 : 20, exitN = sys === '55/20' ? 20 : 10;
+  let swapR = e.swapR50;
+  if ((swapR === null || swapR === undefined) && SWAP_NOCHE[symbol] !== undefined && e.atr20) swapR = SWAP_NOCHE[symbol] * SWAP_DIAS / (STOP_ATR * e.atr20);
+  const bloqueada = ev === 'ENTRADA' && swapR !== null && swapR !== undefined && swapR > SWAP_MAX_R;
+  let accion = 'COMPRADO', cls = 'long', razon;
+  if (ev === 'ENTRADA') {
+    accion = bloqueada ? 'NO ENTRAR' : 'COMPRAR'; cls = bloqueada ? 'short' : 'long';
+    razon = bloqueada
+      ? `Cerró sobre el máximo de ${entryN} días, pero sostener la posición cuesta ~${fmtN(swapR, 2)} R de swap (máximo ${SWAP_MAX_R} R) y se come la ventaja. Recomendado: no entrar, salvo que el swap real en MT5 sea menor.`
+      : `Cerró sobre el máximo de ${entryN} días. Comprá mañana a la apertura.`;
+  } else if (ev === 'SALIDA') {
+    accion = 'SALIR'; cls = 'short';
+    razon = `Cerró bajo el mínimo de ${exitN} días. Si estás comprado, salí mañana a la apertura.`;
+  } else if (ev === 'STOP') {
+    accion = 'STOP'; cls = 'short';
+    razon = `Se tocó el stop del sistema. Sin posición hasta una nueva ruptura de ${entryN} días.`;
+  } else {
+    razon = `Posición del sistema abierta${e.posicionSistema ? ' desde ' + e.posicionSistema.desde : ''}. Se sale si cierra bajo el mínimo de ${exitN} días o toca el stop.`;
+  }
+  const pos = dentro && e.posicionSistema ? e.posicionSistema : null;
+  const entrada = pos ? pos.entrada : e.cierre;
+  const stop = pos ? pos.stopInicial : e.stopSugerido;
+  const rel = trendRiesgo(symbol, board);
+  const pct = String(+(rel).toFixed(2)).replace('.', ',');
+  const cupo = TREND_CRIPTO.indexOf(symbol) >= 0 ? '<span class="badge-smc">BTC y ETH: un solo cupo</span>' : '';
+  const pie = (ev === 'ENTRADA' || (!ev && dentro))
+    ? `<div class="signal-footer"><span>Riesgo ${pct}% de la cuenta (tope total 2%)</span><span>Swap ${SWAP_DIAS} días: ${swapR !== null && swapR !== undefined ? fmtN(swapR, 2) + ' R' : 'sin dato'}</span></div>` : '';
+  return `<div class="signal-card ${cls}">
+    <div class="signal-title">⚡ Tendencia diaria ${sys}</div>
+    <div class="signal-badges-row"><span class="badge-smc">Vela del ${e.fecha || '--'}</span>${cupo}</div>
+    <div class="signal-action-row"><span class="signal-action ${cls}">${accion}</span><span class="signal-pair">${symbol}</span></div>
+    <div class="signal-reason">${razon}</div>
+    <div class="levels-row">
+      <div class="level-box entry"><div class="level-label">${pos ? 'Entrada' : 'Entrada ≈'}</div><div class="level-value entry">${fmtN(entrada, 2)}</div></div>
+      <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(stop, 2)}</div>${e.stopDistanciaPct !== null && e.stopDistanciaPct !== undefined && !pos ? `<div class="level-diff">${fmtN(e.stopDistanciaPct, 1)}% del precio</div>` : ''}</div>
+      <div class="level-box entry"><div class="level-label">Salida si cierra bajo</div><div class="level-value entry">${fmtN(e.salidaSiCierraBajo, 2)}</div></div>
+    </div>
+    ${pie}
+  </div>`;
+}
+function renderTrendCards(symbol) {
   const tb = lastState && lastState.diagnostics && lastState.diagnostics.trendBoard;
   const board = tb && tb.symbols;
   const b = board && board[symbol];
-  if (!b) {
-    return `<div class="trend-card"><div class="trend-top"><span class="trend-title">Tendencia diaria</span></div>
-      <div class="period-empty">El tablero todavía no tiene datos de este activo (se calcula todos los días a las 00:35 UTC).</div></div>`;
-  }
-  const dentro = b.estadoSistema === 'comprado';
-  let h = `<div class="trend-card"><div class="trend-top"><span class="trend-title">Tendencia diaria 55/20</span><span class="trend-state ${dentro ? 'in' : ''}">${dentro ? 'Comprado' : 'Fuera'}</span></div>`;
-  if (b.evento) h += `<div class="trend-event">${trendEventText(b.evento, false)}</div>`;
-  h += trendRow('Cierre del ' + (b.fecha || '--'), fmtN(b.cierre, 2));
-  h += trendLevels(b);
-  h += trendRow('Stop sugerido', fmtN(b.stopSugerido, 2), b.stopDistanciaPct !== null && b.stopDistanciaPct !== undefined ? fmtN(b.stopDistanciaPct, 1) + '% del precio' : '');
-  if (dentro && b.posicionSistema) h += trendRow('Posición del sistema', 'Desde ' + b.posicionSistema.desde, 'Entrada ' + fmtN(b.posicionSistema.entrada, 2) + ' · stop inicial ' + fmtN(b.posicionSistema.stopInicial, 2));
-  h += trendSwapRow(symbol, b);
-  h += trendRow('Riesgo por operación', 'x' + fmtN(trendRiesgo(symbol, board), 2), TREND_CRIPTO.indexOf(symbol) >= 0 ? 'BTC y ETH comparten un solo cupo' : 'Riesgo normal');
-  if (TREND_FOCUS.indexOf(symbol) >= 0 && b.rapido20_10) {
-    const r = b.rapido20_10;
-    h += `<div class="trend-fast"><div class="trend-fast-title">Sistema rápido 20/10 · ${r.estadoSistema === 'comprado' ? 'Comprado' : 'Fuera'}</div>`;
-    if (r.evento) h += `<div class="trend-event">${trendEventText(r.evento, true)}</div>`;
-    h += trendLevels(r) + '</div>';
-  }
-  return h + '</div>';
-}
-function renderTrendNote() {
-  return '<div class="trend-note">Tendencia diaria: canal 55/20, solo compras, stop 2,5 ATR. Se opera a mano en MT5: la entrada y la salida se ejecutan al abrir el día siguiente a la señal. BTCUSD y ETHUSD no tienen señales en vivo de 15 min, solo este tablero.</div>';
+  if (!b) return '';
+  let h = trendSignalCard(symbol, b, board, '55/20');
+  if (TREND_FOCUS.indexOf(symbol) >= 0 && b.rapido20_10) h += trendSignalCard(symbol, b.rapido20_10, board, '20/10');
+  return h;
 }
 
 // Todas las estrategias vivas tienen su tarjeta. (19/8: SMC se eliminó del motor; las tarjetas son todas
@@ -502,10 +504,12 @@ function renderAllStrategyCards(symbol) {
 // Un bloque por activo: título, precio, tendencia diaria y, en los activos del ciclo en vivo, las señales de 15 min.
 function renderAssetBlock(symbol) {
   const live = LIVE_ASSETS.indexOf(symbol) >= 0;
+  const trend = renderTrendCards(symbol);
+  if (!live && !trend) return ''; // BTC y ETH solo aparecen cuando hay una señal de tendencia
   return `<div class="asset-block" id="block-${symbol}">
     <div class="asset-block-header"><span class="asset-block-title">${symbol}</span></div>
     ${renderPriceCard(symbol)}
-    ${renderTrendCard(symbol)}
+    ${trend}
     ${live ? renderAllStrategyCards(symbol) : ''}
   </div>
   <div class="divider"></div>`;
@@ -542,7 +546,7 @@ function renderHistory() {
 }
 
 function render() {
-  document.getElementById('app').innerHTML = renderSessionsBar() + renderTrendNote() + ASSET_ORDER.map(sym => renderAssetBlock(sym)).join('');
+  document.getElementById('app').innerHTML = renderSessionsBar() + ASSET_ORDER.map(sym => renderAssetBlock(sym)).join('');
   renderHistory();
 }
 
@@ -790,33 +794,8 @@ async function loadClosedDaysAndRenderPeriodList() {
   renderPeriodList();
 }
 
-// ---------------------------------------------------------
-// (27/11) Rentabilidad por estrategia: consume /api/profitability. Muestra las combinaciones activo + estrategia con
-// muestra suficiente (minSample) ordenadas por R total. Incluye resultados históricos de estrategias y activos ya
-// apagados y datos precargados: es orientativo, no sirve para juzgar a BTC ni a ETH.
-// ---------------------------------------------------------
-async function loadProfitability() {
-  const el = document.getElementById('profit');
-  try {
-    const p = await fetch('/api/profitability').then(r => r.json());
-    const q = (p.qualified || []).slice().sort((a, b) => b.totalR - a.totalR);
-    if (!q.length) { el.innerHTML = '<div class="history-empty">Todavía no hay combinaciones con muestra suficiente.</div>'; return; }
-    const rows = q.map(r => {
-      const cls = r.totalR >= 0 ? 'positive' : 'negative';
-      return `<div class="profit-row"><span class="profit-name">${r.symbol} · ${strategyLabel(r.strategy)}</span><span class="profit-val">${r.wins}G/${r.losses}P · ${r.winRate}% · <span class="${cls}">${r.totalR > 0 ? '+' : ''}${r.totalR}R</span></span></div>`;
-    }).join('');
-    const pocas = (p.unqualified || []).length;
-    el.innerHTML = `<div class="profit-box">${rows}</div>
-      <div class="trend-note">Solo combinaciones con al menos ${p.minSample} operaciones${pocas ? ` (otras ${pocas} tienen muestra insuficiente)` : ''}. Incluye resultados históricos de estrategias y activos ya apagados: orientativo.</div>`;
-  } catch (e) {
-    el.innerHTML = '<div class="history-empty">No se pudo cargar la rentabilidad.</div>';
-  }
-}
-
 setupPeriodTabs();
 loadClosedDaysAndRenderPeriodList();
-loadProfitability();
-setInterval(loadProfitability, 300000);
 
 setupPush();
 refresh();
