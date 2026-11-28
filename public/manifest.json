@@ -1,7 +1,7 @@
 {
   "name": "PulseTrade PRO",
   "short_name": "PulseTrade",
-  "description": "Señales de trading en tiempo real: XAU/USD, EUR/USD, GBP/USD, US500",
+  "description": "Señales de trading: XAU/USD, US500, BTC/USD, ETH/USD",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0a0f1a",
