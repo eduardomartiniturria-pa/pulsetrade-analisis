@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================
-// PULSE TRADE - trend-backtest.js v3 (26/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
+// PULSE TRADE - trend-backtest.js v3.1 (28/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
 // ============================================================
 // SOLO MEDICION Y AVISO. No genera señales de la app, no toca estrategias ni nada que opere en vivo.
 // v2: ademas del backtest, runBoard() calcula el TABLERO DIARIO de tendencia (niveles, stop sugerido y eventos de
@@ -12,6 +12,7 @@
 //    en el backtest; el tablero muestra cuanto cuesta en R sostener ~50 dias y si pasa el filtro (<= 0,15R).
 //  - TABLERO RAPIDO 20/10: oro y US500 agregan `rapido20_10` (mismo formato que el 55/20). Los campos del 55/20 no cambian.
 //  - RIESGO: cada activo trae `riesgoRelativo` (oro y US500 = 1; cripto = 0,5 repartido entre BTC y ETH, un solo cupo).
+// v3.1 (28/11): swap en 0 para los 4 activos. Exness aplica swap-free por defecto a XAUUSD, a TODAS las criptomonedas y a TODOS los indices (Help Center, "Swap-free status"); ver SWAP_LARGO_DIA.
 // Motivo: la evidencia externa (seguimiento de tendencia en horizontes largos, donde el costo pesa poco)
 // es lo unico con respaldo de decadas. Antes de escribir una estrategia en vivo se prueba aca con ~20 años
 // de velas diarias (5000 velas por activo de Twelve Data: 4 pedidos en total, una sola vez al dia como maximo).
@@ -48,9 +49,12 @@ const CRYPTO_SYMBOLS = ['BTCUSD', 'ETHUSD'];
 // Swap largo por dia, en UNIDADES DE PRECIO por unidad del activo (costo = numero positivo; si MT5 te acredita, negativo).
 // Ej.: si el swap largo del oro es -0,60 USD por dia por onza, cargar 0.60. null = sin dato (no se descuenta nada).
 // Se saca de las especificaciones del contrato en MT5 (Exness). Tambien se puede pasar por deps.swapLargoDia.
-// Valores cargados el 26/11 desde tablas de swap de Exness publicadas por terceros (USD por lote por noche, 1 lote = 1 unidad
-// del activo): XAUUSD 0, US500 -1.48, BTCUSD -13.41, ETHUSD -0.378. CONFIRMAR en MT5 (especificaciones del contrato) antes de operar.
-const SWAP_LARGO_DIA = { XAUUSD: 0, US500: 1.48, BTCUSD: 13.41, ETHUSD: 0.378 };
+// 28/11 (decision): swap = 0 en los 4 activos. Segun el Help Center de Exness ("Swap-free status") todas las cuentas son swap-free por defecto en
+// XAUUSD, todas las criptomonedas y todos los indices (incluye US500). Vale MIENTRAS el estado swap-free del Personal Area (Exness benefits >
+// Trading conditions > Swap-Free) diga calificado. Exness puede retirarlo (algoritmo de actividad: muchas ordenes abiertas de noche) y puede
+// cobrar una comision administrativa por lote y por noche (US500 1 USD, USTEC 5, XAUUSD 250). Si eso pasa, cargar aca el swap real.
+// Referencia de terceros del 26/11 sin swap-free, por noche por unidad: US500 1.48, BTCUSD 13.41, ETHUSD 0.378; oro ~0.52 USD por onza.
+const SWAP_LARGO_DIA = { XAUUSD: 0, US500: 0, BTCUSD: 0, ETHUSD: 0 };
 const SWAP_MAX_R = 0.15;       // filtro: el swap de SWAP_DIAS_REF dias no debe superar 0,15R
 const SWAP_DIAS_REF = 50;      // duracion de referencia de una operacion (40-65 dias en el backtest)
 const RIESGO_REL = { XAUUSD: 1, US500: 1, BTCUSD: 0.5, ETHUSD: 0.5 }; // multiplicador del riesgo base por operacion
@@ -280,6 +284,7 @@ function boardFor(c, spreadPrice, decimals, params, swapPerDay) {
     swapR50, filtroSwap, operable: filtroSwap !== 'bloquea'
   };
 }
+
 
 async function runBoard(deps) {
   const board = {
