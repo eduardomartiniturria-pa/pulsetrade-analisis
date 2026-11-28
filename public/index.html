@@ -358,30 +358,20 @@ function trendSignalCard(symbol, e, board, sys) {
     ${pie}
   </div>`;
 }
-// Tarjeta de espera: los 4 activos siempre tienen su tarjeta; sin señal dice qué falta para que el sistema dispare.
-function trendWaitingCard(symbol, b) {
-  const falta = e => (e && e.entradaSiCierraSobre && e.cierre) ? (e.entradaSiCierraSobre / e.cierre - 1) * 100 : null;
-  let txt;
-  if (!b) {
-    txt = 'Esperando el cálculo diario del sistema (se actualiza todos los días a las 00:35 UTC).';
-  } else {
-    txt = `Sin señal. Entra si cierra sobre ${fmtN(b.entradaSiCierraSobre, 2)}${falta(b) !== null ? ' (le falta subir ' + fmtN(falta(b), 1) + '%)' : ''}.`;
-    if (TREND_FOCUS.indexOf(symbol) >= 0 && b.rapido20_10) {
-      const r = b.rapido20_10;
-      txt += ` Sistema rápido 20/10: ${fmtN(r.entradaSiCierraSobre, 2)}${falta(r) !== null ? ' (' + fmtN(falta(r), 1) + '%)' : ''}.`;
-    }
-    txt += ` Cierre del ${b.fecha || '--'}: ${fmtN(b.cierre, 2)}. Se evalúa una vez al día.`;
-  }
-  return `<div class="signal-card no-signal"><div class="signal-title">⏸️ Tendencia diaria 55/20</div><div class="signal-reason">${txt}</div></div>`;
+// Los 4 activos siempre tienen su tarjeta: sin señal, BTC y ETH muestran la misma tarjeta "Sin señales activas" que el resto de la app.
+// Oro y US500 ya tienen la suya (señales en vivo), así que ahí no se agrega otra.
+function trendWaitingCard() {
+  return `<div class="signal-card no-signal"><div class="signal-title">⏸️ Sin señales activas</div><div class="signal-reason">Esperando una señal. El motor analiza este activo todos los días al cierre de la vela.</div></div>`;
 }
 function renderTrendCards(symbol) {
+  const live = LIVE_ASSETS.indexOf(symbol) >= 0;
   const tb = lastState && lastState.diagnostics && lastState.diagnostics.trendBoard;
   const board = tb && tb.symbols;
   const b = board && board[symbol];
-  if (!b) return trendWaitingCard(symbol, null);
+  if (!b) return live ? '' : trendWaitingCard();
   let h = trendSignalCard(symbol, b, board, '55/20');
   if (TREND_FOCUS.indexOf(symbol) >= 0 && b.rapido20_10) h += trendSignalCard(symbol, b.rapido20_10, board, '20/10');
-  return h || trendWaitingCard(symbol, b);
+  return h || (live ? '' : trendWaitingCard());
 }
 
 // Todas las estrategias vivas tienen su tarjeta. (19/8: SMC se eliminó del motor; las tarjetas son todas
