@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================
-// PULSE TRADE - trend-backtest.js v3.2 (28/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
+// PULSE TRADE - trend-backtest.js v3.3 (28/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
 // ============================================================
 // SOLO MEDICION Y AVISO. No genera señales de la app, no toca estrategias ni nada que opere en vivo.
 // v2: ademas del backtest, runBoard() calcula el TABLERO DIARIO de tendencia (niveles, stop sugerido y eventos de
@@ -11,8 +11,9 @@
 //  - SWAP: se puede cargar el swap largo por dia de cada activo (SWAP_LARGO_DIA o deps.swapLargoDia) y se descuenta
 //    en el backtest; el tablero muestra cuanto cuesta en R sostener ~50 dias y si pasa el filtro (<= 0,15R).
 //  - TABLERO RAPIDO 20/10: oro y US500 agregan `rapido20_10` (mismo formato que el 55/20). Los campos del 55/20 no cambian.
-//  - RIESGO: cada activo trae `riesgoRelativo` (oro y US500 = 1; cripto = 0,5 repartido entre BTC y ETH, un solo cupo).
+//  - RIESGO: cada activo trae `riesgoRelativo` (oro = 1; US500 = 0,5 desde v3.3; cripto = 0,5 repartido entre BTC y ETH, un solo cupo).
 // v3.1 (28/11): swap en 0 para los 4 activos. Exness aplica swap-free por defecto a XAUUSD, a TODAS las criptomonedas y a TODOS los indices (Help Center, "Swap-free status"); ver SWAP_LARGO_DIA.
+// v3.3 (28/11): US500 pasa a riesgo relativo x0,5 (RIESGO_REL). Motivo: backtest de tendencia 28/11, US500 +0,31R por operacion en 53 (PF 1,8; caida maxima 4,2R) contra +0,82R del oro; con 1% de riesgo base el total abierto da oro 1 + US500 0,5 + cripto 0,5 = 2%, justo el tope. Sube a x1 si se confirma el swap-free y el rendimiento sigue. NO cambia senales, niveles ni el backtest en R.
 // v3.2 (28/11): variantes con SALIDA MAS LENTA (55/30, 55/40, 55/50, solo compras) para medirlas con los datos de la app, y se retiran las variantes largos+cortos: la evidencia externa muestra
 //  que las ventas pierden en activos que suben (Nasdaq 2010-2026: 55 dias corto PF 0,16) y que las salidas rapidas rinden peor que las lentas. NO cambia el tablero ni los avisos (siguen en 55/20).
 //  Criterio fijado ANTES de ver datos: una salida mas lenta reemplaza al 20 solo si en AMBOS tramos 60/40 del grupo foco (XAUUSD + US500) el avgR supera al de 55/20 y el peor drawdown no empeora mas de 25%.
@@ -61,7 +62,7 @@ const CRYPTO_SYMBOLS = ['BTCUSD', 'ETHUSD'];
 const SWAP_LARGO_DIA = { XAUUSD: 0, US500: 0, BTCUSD: 0, ETHUSD: 0 };
 const SWAP_MAX_R = 0.15;       // filtro: el swap de SWAP_DIAS_REF dias no debe superar 0,15R
 const SWAP_DIAS_REF = 50;      // duracion de referencia de una operacion (40-65 dias en el backtest)
-const RIESGO_REL = { XAUUSD: 1, US500: 1, BTCUSD: 0.5, ETHUSD: 0.5 }; // multiplicador del riesgo base por operacion
+const RIESGO_REL = { XAUUSD: 1, US500: 0.5, BTCUSD: 0.5, ETHUSD: 0.5 }; // multiplicador del riesgo base por operacion
 const CUPO_CRIPTO_REL = 0.5;   // BTC y ETH cuentan como UN solo cupo: el total de cripto no pasa de este multiplicador
 const TOPE_RIESGO_ABIERTO_PCT = 2; // tope de riesgo abierto total (% de la cuenta), informativo
 const BOARD_PARAMS = { entryN: 55, exitN: 20, longOnly: true };
