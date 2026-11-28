@@ -1055,7 +1055,6 @@ function detectLondonOpenRetest(candles, htfCandles = null) {
   result.details.push(`Ruptura del ${isBull ? 'máximo' : 'mínimo'} del rango 8:00-8:30 de Londres y retesteo sostenido del nivel (${level.toFixed(5)})`);
   return result;
 }
-
 // ---------------------------------------------------------
 // ESTRATEGIA: SESSION FALSE BREAKOUT / MEAN REVERSION (estilo Andrea Unger)
 // ---------------------------------------------------------
