@@ -1,4 +1,18 @@
 // ============================================================
+// ESTRATEGIAS INDEPENDIENTES - PulseTrade PRO v4.25 (28/11, session_breakout_vwap: solo la PRIMERA ruptura del movimiento)
+// ============================================================
+// Cambios v4.25 (28/11): unico cambio funcional, en detectSessionBreakoutVwap (Modo A, breakout).
+// Diagnostico: el Modo A comparaba cada vela contra el maximo/minimo de las 10 velas anteriores. En un tirón
+// sostenido, CADA vela que cierra mas arriba rompe de nuevo ese maximo movil, asi que la estrategia reentraba
+// vela tras vela en el mismo movimiento (observado en vivo: 5 señales en la misma direccion apenas cerraba la
+// anterior) y las entradas tardias llevan el stop lejos de la estructura y el objetivo +1R lejos del precio.
+// Regla nueva (SBV_FIRST_BREAKOUT_ONLY = true): si en las SBV_FIRST_BREAKOUT_LOOKBACK velas anteriores (6 = 1,5 h
+// en M15) alguna ya habia roto su propio rango de 10 velas en la misma direccion (y del lado correcto del VWAP),
+// el movimiento ya empezó: no hay señal, y tampoco se evalua el Modo B en esa vela (no se convierte una
+// continuacion descartada en una operacion contraria). Sin cambios en rango, VWAP, SL, objetivo ni Modo B.
+// Para volver a la conducta anterior: SBV_FIRST_BREAKOUT_ONLY = false (o withBacktestFlags({sbvFirstBreakout:false}, fn)).
+// ============================================================
+// ============================================================
 // ESTRATEGIAS INDEPENDIENTES - PulseTrade PRO v4.24 (6/11, soporte para backtest; sin cambios de logica)
 // ============================================================
 // Cambios v4.24 (6/11): dos cambios de infraestructura, ninguno altera lo que decide una estrategia.
@@ -533,6 +547,24 @@ function isCordobaSessionWindow(parts) {
 
 // Piso de tamaño para la vela de rechazo del Modo B (rango >= este múltiplo del ATR14). Ajustable.
 const SBV_REJECTION_MIN_RANGE_ATR = 0.5;
+// v4.25 (28/11): solo la primera ruptura de cada movimiento en el Modo A (ver changelog v4.25).
+let SBV_FIRST_BREAKOUT_ONLY = true;
+const SBV_FIRST_BREAKOUT_LOOKBACK = 6;   // velas M15 previas que se revisan (1,5 h)
+// Direccion de ruptura de la vela idx segun la misma regla del Modo A: cierra fuera del rango de las 10 velas
+// anteriores (minimo 6) y del lado correcto del VWAP. Devuelve 'long', 'short' o null.
+function sbvBreakoutDirAt(candles, vwapArr, idx) {
+  if (idx < 6) return null;
+  const rc = candles.slice(Math.max(0, idx - 10), idx);
+  if (rc.length < 6) return null;
+  const v = vwapArr[idx];
+  if (v == null) return null;
+  const hi = Math.max(...rc.map(c => c.high));
+  const lo = Math.min(...rc.map(c => c.low));
+  const close = candles[idx].close;
+  if (close > hi && close > v) return 'long';
+  if (close < lo && close < v) return 'short';
+  return null;
+}
 // FIX (5/10, filtro de cuerpo mínimo en detectKillZoneNY): ver comentario en el punto donde
 // se usan. 0.6 en ambos casos, valor medio del rango 0.6-0.8x ATR que reportan los sistemas
 // reales de NY ORB encontrados en la investigación (ajustable si con datos propios conviene
@@ -595,6 +627,14 @@ function detectSessionBreakoutVwap(candles, htfCandles = null) {
     const structLookback = candles.slice(-4, -1);
     const structLow = structLookback.length ? Math.min(...structLookback.map(c => c.low)) : rangeLow;
     const structHigh = structLookback.length ? Math.max(...structLookback.map(c => c.high)) : rangeHigh;
+    const lastIdx = candles.length - 1;
+    const rawDir = (last.close > rangeHigh && last.close > lastVwap) ? 'long'
+                 : (last.close < rangeLow && last.close < lastVwap) ? 'short' : null;
+    if (rawDir && SBV_FIRST_BREAKOUT_ONLY) {
+      for (let k = 1; k <= SBV_FIRST_BREAKOUT_LOOKBACK; k++) {
+        if (sbvBreakoutDirAt(candles, vwap, lastIdx - k) === rawDir) return result; // el movimiento ya empezó
+      }
+    }
     if (last.close > rangeHigh && last.close > lastVwap) {
       result.bullish = true; result.entry = entry; result.sl = structLow - atr * 0.25; result.mode = 'breakout';
       result.details.push(`Ruptura alcista del rango de sesión (${rangeLow.toFixed(5)}-${rangeHigh.toFixed(5)}), precio sobre VWAP (${lastVwap.toFixed(5)})`);
@@ -2125,14 +2165,16 @@ if (ETH_VWAP_SCALP_ENABLED && symbol === 'ETHUSD') {
 
 // v4.24 (6/11): cambia kzRetest / sbvExitR SOLO mientras dura fn (sincronica) y los restaura siempre.
 function withBacktestFlags(flags, fn) {
-  const prev = { kz: KZ_RETEST_ENTRY_ENABLED, sbv: SBV_BREAKOUT_EXIT_R };
+  const prev = { kz: KZ_RETEST_ENTRY_ENABLED, sbv: SBV_BREAKOUT_EXIT_R, sbvFirst: SBV_FIRST_BREAKOUT_ONLY };
   try {
     if (flags && flags.kzRetest !== undefined) KZ_RETEST_ENTRY_ENABLED = !!flags.kzRetest;
     if (flags && flags.sbvExitR !== undefined) SBV_BREAKOUT_EXIT_R = flags.sbvExitR;
+    if (flags && flags.sbvFirstBreakout !== undefined) SBV_FIRST_BREAKOUT_ONLY = !!flags.sbvFirstBreakout; // v4.25
     return fn();
   } finally {
     KZ_RETEST_ENTRY_ENABLED = prev.kz;
     SBV_BREAKOUT_EXIT_R = prev.sbv;
+    SBV_FIRST_BREAKOUT_ONLY = prev.sbvFirst;
   }
 }
 
