@@ -1,6 +1,13 @@
 // ============================================================
-// PULSE TRADE v4.8.39 - MOTOR DE SEÑALES PROFESIONAL
+// PULSE TRADE v4.8.40 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.40 (28/11): DECISIONES DE MEDICION (backtest de la app 28/11, datos 25/6-28/11). NO toca estrategias, filtros, umbrales ni el sistema de tendencia.
+//  1) kill_zone_ny sale de US500 (DISABLED_STRATEGIES_BY_SYMBOL.US500 = ['smc','kill_zone_ny']): 19 operaciones, -0,32R por operacion, -6,08R, PF 0,57. Revertir: volver a ['smc'].
+//  2) session_breakout_vwap sale de XAUUSD (DISABLED_STRATEGIES_BY_SYMBOL.XAUUSD = ['smc','session_breakout_vwap']): 66 operaciones, -0,10R por operacion, -6,43R, PF 0,82, ambos tramos 60/40 negativos; cumple la regla fijada el 28/11 (0R o menos sale de vivo). La v4.25 (solo primera ruptura) no mejoro nada: 91 operaciones a -0,06R el 26/11 contra 66 a -0,10R hoy. Revertir: volver a ['smc'].
+//  3) El backtest de la app SIGUE midiendo esas dos combinaciones apagadas (CONFIG.BACKTEST_MEASURE_DISABLED + backtestDisabledBySymbol()): sin esto, apagarlas las sacaba del reporte y no se podia ver si mejoran. Solo afecta al backtest, no a lo vivo.
+//  4) ENGINE_VERSION: una sola constante para la version. Antes el reporte de backtest quedaba etiquetado '4.8.37' fijo en el codigo aunque lo generara otra version. Los tres modulos (backtest de la app, backtest de tendencia y tablero) se recalculan una vez tras cada cambio de version.
+//  5) /api/state -> diagnostics.disabledBySymbol: ahora expone la lista de combinaciones apagadas para poder verificar 1) y 2) sin abrir el codigo.
+//  Tendencia: US500 pasa a riesgo relativo x0,5 en trend-backtest.js v3.3 (el aviso lo toma del tablero; no hay cambio de codigo en el motor para esto).
 // Cambios v4.8.39 (28/11): CORRECCION DE ESCALA DE US500. priceMultiplier 9.76 -> 10.0. Solo cambia la escala con que el precio de SPY se convierte a nivel de indice (entradas, SL y TP absolutos de US500, tablero de tendencia y backtests). NO toca estrategias, filtros, umbrales ni logica de ninguna otra clase.
 //   Causa: el 21/9 se calibro x9.76 asumiendo que SPY 761.69 equivalia a ~7434 puntos. Datos publicos de noviembre de 2026 muestran SPX record 7818.93 (6/10) con SPY maximo anual ~779-782: la razon real SPX/SPY es ~10.0 (SPY es 1/10 del indice por diseno; los dividendos la mueven menos de 0.3% por trimestre, nunca 2.4%). Con 9.76 los niveles absolutos de US500 salian ~2.4% (~170-180 puntos) por debajo de los del CFD en MT5. El historial y las estadisticas de R no cambian de sentido (la distancia al stop escala igual), pero los precios a cargar a mano si.
 //   Se recalculan una vez tras el deploy el backtest de la app y el tablero de tendencia (cambia engineVersion).
@@ -546,6 +553,7 @@
 const { sendPushToAll } = require('./subscriptions');
 const CustomStrategies = require('./custom-strategies');
 const ExitAssist = require('./exit-assist'); // v4.8.26: solo medicion y aviso de agotamiento
+const ENGINE_VERSION = '4.8.40'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
 // v4.8.33 (6/11): backtest en R. Si el archivo falta o no carga, el motor sigue sin backtest (no se cae).
 let BacktestReport = null;
 try { BacktestReport = require('./backtest-report'); } catch (e) { console.warn('[backtest-report] no se pudo cargar:', e.message); }
@@ -862,10 +870,15 @@ const CONFIG = {
   // como estaba: ya era redundante desde que el motor SMC se sacó de engine.js en
   // agosto, no se tocó por no ser parte de esta sesión.
   DISABLED_STRATEGIES_BY_SYMBOL: {
-    XAUUSD: ['smc'],
+    XAUUSD: ['smc', 'session_breakout_vwap'], // v4.8.40: -0,10R por operacion en 66 (backtest 28/11); revertir: ['smc']
     EURUSD: ['smc'],
-    US500: ['smc'],
+    US500: ['smc', 'kill_zone_ny'], // v4.8.40: -0,32R por operacion en 19 (backtest 28/11); revertir: ['smc']
     GBPUSD: ['smc']
+  },
+  // v4.8.40: combinaciones apagadas por DECISION que el backtest de la app sigue midiendo (no afecta a lo vivo).
+  BACKTEST_MEASURE_DISABLED: {
+    XAUUSD: ['session_breakout_vwap'],
+    US500: ['kill_zone_ny']
   },
   // NUEVO (20/9): MODO SOMBRA para activos nuevos. Con el Motor de Rentabilidad V1, una
   // combinación símbolo+estrategia sin operaciones LIVE solo puede operar si su confianza
@@ -3986,7 +3999,8 @@ function getDiagnostics() {
     ...(state.diagnostics || { candleAge: {}, quote: {}, costGate: {} }),
     providerUsage: usage,
     env: { TWELVEDATA_DAILY_LIMIT: process.env.TWELVEDATA_DAILY_LIMIT === undefined ? '(sin definir -> 800 por defecto)' : process.env.TWELVEDATA_DAILY_LIMIT, twelveDataKeyPresent: !!(state.apiKeys && state.apiKeys.twelveData) },
-    engineVersion: '4.8.39',
+    engineVersion: ENGINE_VERSION,
+    disabledBySymbol: CONFIG.DISABLED_STRATEGIES_BY_SYMBOL,
     tpComparison: getTPComparison(),
     exitAssist: ExitAssist.summarize(state.signalHistory),
     backtestReport: state.backtestReport || null,
@@ -4279,10 +4293,19 @@ function isBacktestBlockedWindow(nowMs = Date.now()) {
   const m = (parseInt(parts.find(p => p.type === 'hour').value, 10) % 24) * 60 + parseInt(parts.find(p => p.type === 'minute').value, 10);
   return (m >= 3 * 60 && m < 5 * 60 + 30) || (m >= 9 * 60 + 30 && m < 12 * 60 + 30);
 }
+// v4.8.40: lista de apagadas que ve el backtest: las de CONFIG menos las que se apagaron por decision y se siguen midiendo.
+function backtestDisabledBySymbol() {
+  const keep = CONFIG.BACKTEST_MEASURE_DISABLED || {};
+  const out = {};
+  Object.keys(CONFIG.DISABLED_STRATEGIES_BY_SYMBOL).forEach(sym => {
+    out[sym] = (CONFIG.DISABLED_STRATEGIES_BY_SYMBOL[sym] || []).filter(k => (keep[sym] || []).indexOf(k) === -1);
+  });
+  return out;
+}
 async function runBacktestReport(force = false) {
   if (!BacktestReport || state.backtestReportRunning) return;
   const prev = state.backtestReport;
-  if (!force && prev && prev.status === 'ok' && prev.engineVersion === '4.8.37' && Date.now() - (prev.generatedAt || 0) < 24 * 60 * 60 * 1000) return;
+  if (!force && prev && prev.status === 'ok' && prev.engineVersion === ENGINE_VERSION && Date.now() - (prev.generatedAt || 0) < 24 * 60 * 60 * 1000) return;
   if (!state.apiKeys || !state.apiKeys.twelveData) { state.backtestReportStatus = 'sin clave de Twelve Data'; return; }
   if (!force) {
     const u = RequestTracker.getUsage('twelveData');
@@ -4300,11 +4323,11 @@ async function runBacktestReport(force = false) {
   state.backtestReportStatus = 'iniciando';
   try {
     const deps = {
-      engineVersion: '4.8.37',
+      engineVersion: ENGINE_VERSION,
       symbols: CONFIG.BACKTEST.SYMBOLS.filter(s => ASSETS[s]),
       assets: ASSETS,
       enabled: CONFIG.ENABLED_STRATEGIES,
-      disabledBySymbol: CONFIG.DISABLED_STRATEGIES_BY_SYMBOL,
+      disabledBySymbol: backtestDisabledBySymbol(),
       evaluateAll: (...a) => CustomStrategies.evaluateAll(...a),
       withFlags: (flags, fn) => CustomStrategies.withBacktestFlags(flags, fn),
       yieldFn: () => sleep(4),
@@ -4351,7 +4374,7 @@ function scheduleTrendBacktestRetry() {
 async function runTrendBacktest(force = false) {
   if (!TrendBacktest || state.trendBacktestRunning) return;
   const prev = state.trendBacktest;
-  if (!force && prev && prev.status === 'ok' && prev.engineVersion === '4.8.39' && Date.now() - (prev.generatedAt || 0) < 24 * 60 * 60 * 1000) return;
+  if (!force && prev && prev.status === 'ok' && prev.engineVersion === ENGINE_VERSION && Date.now() - (prev.generatedAt || 0) < 24 * 60 * 60 * 1000) return;
   if (!state.apiKeys || !state.apiKeys.twelveData) { state.trendBacktestStatus = 'sin clave de Twelve Data'; return; }
   if (!force) {
     const u = RequestTracker.getUsage('twelveData');
@@ -4364,7 +4387,7 @@ async function runTrendBacktest(force = false) {
   state.trendBacktestStatus = 'iniciando';
   try {
     const report = await TrendBacktest.run({
-      engineVersion: '4.8.39',
+      engineVersion: ENGINE_VERSION,
       symbols: CONFIG.BACKTEST.SYMBOLS.filter(s => ASSETS[s]).concat(Object.keys(TREND_EXTRA_ASSETS)),
       assets: Object.assign({}, ASSETS, TREND_EXTRA_ASSETS),
       spreadPips: Object.assign({}, CONFIG.ESTIMATED_SPREAD_PIPS_BY_SYMBOL, TREND_EXTRA_SPREAD_PIPS),
@@ -4445,7 +4468,7 @@ async function runTrendBoard(force = false) {
   const now = new Date();
   const todayUtc = now.toISOString().slice(0, 10);
   if (!force) {
-    if (state.trendBoard && state.trendBoard.dayRun === todayUtc && state.trendBoard.engineVersion === '4.8.39') return; // una vez por dia (UTC); v4.8.38: un tablero guardado de otra version se recalcula una vez
+    if (state.trendBoard && state.trendBoard.dayRun === todayUtc && state.trendBoard.engineVersion === ENGINE_VERSION) return; // una vez por dia (UTC); v4.8.38: un tablero guardado de otra version se recalcula una vez
     if (now.getUTCHours() * 60 + now.getUTCMinutes() < 35) return;        // esperar a las 00:35 UTC: vela diaria cerrada
     const u = RequestTracker.getUsage('twelveData');
     const remaining = u.limit ? (u.limit - u.used) : Infinity;
@@ -4457,7 +4480,7 @@ async function runTrendBoard(force = false) {
   state.trendBoardStatus = 'iniciando';
   try {
     const board = await TrendBacktest.runBoard({
-      engineVersion: '4.8.39',
+      engineVersion: ENGINE_VERSION,
       symbols: TREND_BOARD_SYMBOLS,
       assets: Object.assign({}, ASSETS, TREND_EXTRA_ASSETS),
       spreadPips: Object.assign({}, CONFIG.ESTIMATED_SPREAD_PIPS_BY_SYMBOL, TREND_EXTRA_SPREAD_PIPS),
