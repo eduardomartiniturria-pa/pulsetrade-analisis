@@ -300,8 +300,9 @@ function renderPriceCard(symbol) {
 // ---------------------------------------------------------
 const TREND_FOCUS = ['XAUUSD', 'US500'];
 const TREND_CRIPTO = ['BTCUSD', 'ETHUSD'];
-// Swap largo por noche en unidades de precio por unidad (costo positivo). Referencia Exness de terceros (26/11): confirmar en MT5.
-const SWAP_NOCHE = { XAUUSD: 0, US500: 1.48, BTCUSD: 13.41, ETHUSD: 0.378 };
+// Swap largo por noche en unidades de precio por unidad (costo positivo). 28/11: 0 en los 4 activos por el swap-free de Exness (oro, cripto e índices).
+// Si el estado swap-free pasa a no calificado: US500 1.48, BTCUSD 13.41, ETHUSD 0.378 (referencia de terceros) y oro ~0.52.
+const SWAP_NOCHE = { XAUUSD: 0, US500: 0, BTCUSD: 0, ETHUSD: 0 };
 const SWAP_MAX_R = 0.15, SWAP_DIAS = 50, STOP_ATR = 2.5;
 
 function fmtN(n, d) { return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }); }
