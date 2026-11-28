@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================
-// PULSE TRADE - trend-backtest.js v3.1 (28/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
+// PULSE TRADE - trend-backtest.js v3.2 (28/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
 // ============================================================
 // SOLO MEDICION Y AVISO. No genera señales de la app, no toca estrategias ni nada que opere en vivo.
 // v2: ademas del backtest, runBoard() calcula el TABLERO DIARIO de tendencia (niveles, stop sugerido y eventos de
@@ -13,6 +13,9 @@
 //  - TABLERO RAPIDO 20/10: oro y US500 agregan `rapido20_10` (mismo formato que el 55/20). Los campos del 55/20 no cambian.
 //  - RIESGO: cada activo trae `riesgoRelativo` (oro y US500 = 1; cripto = 0,5 repartido entre BTC y ETH, un solo cupo).
 // v3.1 (28/11): swap en 0 para los 4 activos. Exness aplica swap-free por defecto a XAUUSD, a TODAS las criptomonedas y a TODOS los indices (Help Center, "Swap-free status"); ver SWAP_LARGO_DIA.
+// v3.2 (28/11): variantes con SALIDA MAS LENTA (55/30, 55/40, 55/50, solo compras) para medirlas con los datos de la app, y se retiran las variantes largos+cortos: la evidencia externa muestra
+//  que las ventas pierden en activos que suben (Nasdaq 2010-2026: 55 dias corto PF 0,16) y que las salidas rapidas rinden peor que las lentas. NO cambia el tablero ni los avisos (siguen en 55/20).
+//  Criterio fijado ANTES de ver datos: una salida mas lenta reemplaza al 20 solo si en AMBOS tramos 60/40 del grupo foco (XAUUSD + US500) el avgR supera al de 55/20 y el peor drawdown no empeora mas de 25%.
 // Motivo: la evidencia externa (seguimiento de tendencia en horizontes largos, donde el costo pesa poco)
 // es lo unico con respaldo de decadas. Antes de escribir una estrategia en vivo se prueba aca con ~20 años
 // de velas diarias (5000 velas por activo de Twelve Data: 4 pedidos en total, una sola vez al dia como maximo).
@@ -22,21 +25,22 @@
 //  - Stop inicial: 2.5 x ATR(20) desde la entrada (intradiario; si abre con gap mas alla del stop, sale a la apertura).
 //  - Salida: el cierre rompe el minimo (largo) / maximo (corto) de las ultimas M velas. Sale al ABRIR del dia siguiente.
 //  - Una sola posicion por activo; vuelve a entrar solo con una nueva ruptura estando fuera.
-// Variantes (pocas, a proposito, para no ajustar al ruido): 55/20 y 20/10, solo largos y largos+cortos.
+// Variantes (pocas, a proposito, para no ajustar al ruido): solo compras; entrada 55 con salida 20/30/40/50, y el 20/10 como referencia rapida.
 //
 // Como leer el resultado (criterio fijado ANTES de ver datos):
 //  una variante es candidata solo si en AMBOS tramos (primer 60% y ultimo 40% del tiempo) el R promedio neto del grupo
-//  foco (XAUUSD + US500) es > 0, con al menos 40 operaciones y profit factor > 1.2. Con 4 variantes x 4 activos hay 16
+//  foco (XAUUSD + US500) es > 0, con al menos 40 operaciones y profit factor > 1.2. Con 5 variantes x 4 activos hay 20
 //  combinaciones: alguna dara bien por azar. Se compara siempre contra comprar-y-mantener y contra tiempoEnMercadoPct.
 
 const MIN_BARS = 400;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const VARIANTS = [
-  { key: 'donchian_55_20_largos', entryN: 55, exitN: 20, longOnly: true, description: 'Canal 55/20, solo compras.' },
-  { key: 'donchian_55_20_largos_y_cortos', entryN: 55, exitN: 20, longOnly: false, description: 'Canal 55/20, compras y ventas.' },
-  { key: 'donchian_20_10_largos', entryN: 20, exitN: 10, longOnly: true, description: 'Canal 20/10 (mas rapido), solo compras.' },
-  { key: 'donchian_20_10_largos_y_cortos', entryN: 20, exitN: 10, longOnly: false, description: 'Canal 20/10 (mas rapido), compras y ventas.' }
+  { key: 'donchian_55_20_largos', entryN: 55, exitN: 20, longOnly: true, description: 'Canal 55/20, solo compras (el sistema actual).' },
+  { key: 'donchian_55_30_largos', entryN: 55, exitN: 30, longOnly: true, description: 'Canal 55/30, solo compras (salida mas lenta).' },
+  { key: 'donchian_55_40_largos', entryN: 55, exitN: 40, longOnly: true, description: 'Canal 55/40, solo compras (salida mas lenta).' },
+  { key: 'donchian_55_50_largos', entryN: 55, exitN: 50, longOnly: true, description: 'Canal 55/50, solo compras (salida mas lenta).' },
+  { key: 'donchian_20_10_largos', entryN: 20, exitN: 10, longOnly: true, description: 'Canal 20/10 (mas rapido), solo compras: referencia.' }
 ];
 const ATR_N = 20;
 const STOP_ATR = 2.5;
@@ -191,7 +195,7 @@ async function run(deps) {
       'Velas diarias en UTC (corte 00:00 UTC), no el cierre de Exness. US500 usa SPY x multiplicador, sin ajuste por dividendos.',
       'R promedio es por operacion con riesgo igual. Con ~15-40 operaciones por activo en 20 años el resultado de un solo activo es orientativo: mirar el grupo foco (XAUUSD+US500) y los dos tramos.',
       'Tramos 60/40: desde v3 cada activo se corta en SU PROPIO 60% del tiempo (antes los grupos usaban la fecha del activo mas corto). Ver `cortes` en cada grupo.',
-      'Criterio de lectura fijado antes de ver datos: candidata solo si en AMBOS tramos (60/40) el avgR del grupo foco es > 0, con n >= 40 y profit factor > 1.2. 4 variantes x 4 activos = 16 combinaciones: alguna sale bien por azar.',
+      'Criterio de lectura fijado antes de ver datos: candidata solo si en AMBOS tramos (60/40) el avgR del grupo foco es > 0, con n >= 40 y profit factor > 1.2. 5 variantes x 4 activos = 20 combinaciones: alguna sale bien por azar.',
       'Comparar siempre con buyAndHold y timeInMarketPct: en un activo que subio mucho, un sistema de solo compras se ve bien sin tener ventaja propia.'
     ],
     variants: {}
