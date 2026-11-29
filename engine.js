@@ -1,6 +1,11 @@
 // ============================================================
-// PULSE TRADE v4.8.40 - MOTOR DE SEÑALES PROFESIONAL
+// PULSE TRADE v4.8.41 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.41 (29/11): PROTECCION CONTRA OPERACIONES CRUZADAS CON LA TENDENCIA. NO toca estrategias, filtros, umbrales, SL/TP ni el sistema de tendencia.
+//  1) checkUsdExposureCap(): si el tablero de tendencia (solo compras) tiene una posicion abierta, o una ENTRADA pendiente de la ultima vela diaria, en un activo, una señal de corto plazo en VENTA de ese mismo activo se bloquea (kind 'trend_opposite'). Las de compra pasan. Queda en /api/state -> diagnostics.usdCap. Apagar: CONFIG.USD_EXPOSURE_CAP.trendGuard = false.
+//  2) checkUsdExposureCap(): tope de riesgo abierto total (TREND_RISK_CAP_PCT = 2%). Suma el riesgo de las posiciones de tendencia abiertas (BTC y ETH comparten un cupo de 0,5) + el tamaño sugerido de las señales de corto plazo reales abiertas + una señal nueva (supuesto 0,5). Si pasa del tope, la señal nueva se bloquea (kind 'risk_cap'). Ajustar: CONFIG.USD_EXPOSURE_CAP.trendGuardNewRiskWeight.
+//  3) ENGINE_VERSION 4.8.41: el tablero y los backtests se recalculan una vez tras el deploy (4 pedidos a Twelve Data + backtests).
+//  server.js: nueva ruta liviana GET /api/diag (menos de ~6 KB) con version, apagadas, tablero de tendencia, resumen de backtests, resultados reales cerrados por activo y estrategia, cupo de proveedores y escala de US500.
 // Cambios v4.8.40 (28/11): DECISIONES DE MEDICION (backtest de la app 28/11, datos 25/6-28/11). NO toca estrategias, filtros, umbrales ni el sistema de tendencia.
 //  1) kill_zone_ny sale de US500 (DISABLED_STRATEGIES_BY_SYMBOL.US500 = ['smc','kill_zone_ny']): 19 operaciones, -0,32R por operacion, -6,08R, PF 0,57. Revertir: volver a ['smc'].
 //  2) session_breakout_vwap sale de XAUUSD (DISABLED_STRATEGIES_BY_SYMBOL.XAUUSD = ['smc','session_breakout_vwap']): 66 operaciones, -0,10R por operacion, -6,43R, PF 0,82, ambos tramos 60/40 negativos; cumple la regla fijada el 28/11 (0R o menos sale de vivo). La v4.25 (solo primera ruptura) no mejoro nada: 91 operaciones a -0,06R el 26/11 contra 66 a -0,10R hoy. Revertir: volver a ['smc'].
@@ -553,7 +558,7 @@
 const { sendPushToAll } = require('./subscriptions');
 const CustomStrategies = require('./custom-strategies');
 const ExitAssist = require('./exit-assist'); // v4.8.26: solo medicion y aviso de agotamiento
-const ENGINE_VERSION = '4.8.40'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
+const ENGINE_VERSION = '4.8.41'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
 // v4.8.33 (6/11): backtest en R. Si el archivo falta o no carga, el motor sigue sin backtest (no se cae).
 let BacktestReport = null;
 try { BacktestReport = require('./backtest-report'); } catch (e) { console.warn('[backtest-report] no se pudo cargar:', e.message); }
@@ -824,6 +829,8 @@ const CONFIG = {
     enabled: true,
     maxPerSymbolSide: 1,
     blockOpposite: true,   // v4.8.22: no abrir una señal contraria a una real ya abierta en el mismo símbolo
+    trendGuard: true,      // v4.8.41: no vender (corto plazo) un activo donde el tablero de tendencia (solo compras) tiene posicion; y tope de riesgo abierto total
+    trendGuardNewRiskWeight: 0.5, // v4.8.41: tamaño supuesto de la señal nueva para el tope de riesgo (las reales salen x0.25-x0.75)
     maxPerUsdSide: 2,
     maxAgeMs: 12 * 60 * 60 * 1000,
     usdShortWhenLong: ['EURUSD', 'GBPUSD', 'XAUUSD'],
@@ -3606,6 +3613,37 @@ function rankSignalsByEdge(symbol, signals) {
   scored.sort((a, b) => (b.score - a.score) || (b.winRate - a.winRate) || (b.n - a.n) || (a.i - b.i));
   return scored.map(x => x.sig);
 }
+// NUEVO v4.8.41 (29/11): ¿el tablero de tendencia (solo compras) tiene este activo comprado, o con una ENTRADA pendiente?
+// Mira el 55/20 y el 20/10 del tablero (state.trendBoard). Si el tablero todavia no existe o cambia de formato, devuelve false
+// (no bloquea nada): es una proteccion, nunca puede frenar una señal por un dato que falta.
+function trendOpenForSymbol(symbol) {
+  try {
+    const b = state.trendBoard && state.trendBoard.symbols && state.trendBoard.symbols[symbol];
+    if (!b) return false;
+    const isOpen = e => {
+      if (!e) return false;
+      if (e.posicionSistema) return true;
+      if (['dentro', 'comprado', 'largo', 'long'].includes(String(e.estadoSistema || '').toLowerCase())) return true;
+      return e.evento === 'ENTRADA' && e.barTime && (Date.now() - e.barTime) <= 40 * 60 * 60 * 1000;
+    };
+    return isOpen(b) || isOpen(b.rapido20_10);
+  } catch (e) { return false; }
+}
+// Riesgo abierto (% de la cuenta) de las posiciones de tendencia: riesgo base x riesgoRelativo por activo; BTC y ETH comparten un solo cupo.
+function trendOpenRiskPct() {
+  try {
+    const symbols = (state.trendBoard && state.trendBoard.symbols) || {};
+    let total = 0, crypto = 0;
+    Object.keys(symbols).forEach(sym => {
+      if (!trendOpenForSymbol(sym)) return;
+      const rel = symbols[sym].riesgoRelativo != null ? symbols[sym].riesgoRelativo : 1;
+      const r = TREND_RISK_BASE_PCT * rel;
+      if (TREND_EXTRA_ASSETS[sym]) crypto += r; else total += r;
+    });
+    const cryptoCap = TREND_RISK_BASE_PCT * 0.5;
+    return total + Math.min(crypto, cryptoCap);
+  } catch (e) { return 0; }
+}
 // Decide si una señal NUEVA de `symbol`/`direction` puede abrirse, mirando las señales reales
 // ya abiertas (state.activeCustomSignals). `ownKey` (symbol_strategy) se excluye: esa misma
 // combinación la reemplazaría la señal nueva. No toca estado: solo lee.
@@ -3621,7 +3659,21 @@ function checkUsdExposureCap(symbol, direction, ownKey) {
       const stratExp = (CONFIG.SIGNAL_EXPIRATION_MS_BY_STRATEGY && CONFIG.SIGNAL_EXPIRATION_MS_BY_STRATEGY[s.source]) || CONFIG.SIGNAL_EXPIRATION_MS || 0;
       return (now - (s.timestamp || 0)) <= Math.max(cap.maxAgeMs || 0, stratExp);
     })
-    .map(([k, s]) => ({ key: k, symbol: s.symbol, type: s.type, usdSide: getUsdSide(s.symbol, s.type) }));
+    .map(([k, s]) => ({ key: k, symbol: s.symbol, type: s.type, usdSide: getUsdSide(s.symbol, s.type), riskWeight: s.riskWeight != null ? s.riskWeight : 1 }));
+  // v4.8.41: proteccion contra operaciones cruzadas con el sistema de tendencia (ver changelog 4.8.41).
+  if (cap.trendGuard) {
+    if (direction === 'short' && trendOpenForSymbol(symbol)) {
+      return { blocked: true, kind: 'trend_opposite', open: [],
+        reason: `el sistema de tendencia tiene ${symbol} comprado (o con entrada pendiente) — no se abre una VENTA de corto plazo en el mismo activo` };
+    }
+    const trendRisk = trendOpenRiskPct();
+    const openIntraday = open.reduce((sum, s) => sum + TREND_RISK_BASE_PCT * (s.riskWeight || 0), 0);
+    const newRisk = TREND_RISK_BASE_PCT * (cap.trendGuardNewRiskWeight != null ? cap.trendGuardNewRiskWeight : 0.5);
+    if (trendRisk > 0 && (trendRisk + openIntraday + newRisk) > TREND_RISK_CAP_PCT + 1e-9) {
+      return { blocked: true, kind: 'risk_cap', open: open.map(s => s.key),
+        reason: `riesgo abierto total ${(trendRisk + openIntraday).toFixed(2)}% (tendencia ${trendRisk.toFixed(2)}% + corto plazo ${openIntraday.toFixed(2)}%) + esta señal ${newRisk.toFixed(2)}% pasaria el tope de ${TREND_RISK_CAP_PCT}%` };
+    }
+  }
   // v4.8.22: señal contraria abierta en el mismo símbolo = conflicto, sin ventaja en ninguna: no se abre.
   if (cap.blockOpposite) {
     const opposite = open.filter(s => s.symbol === symbol && s.type !== direction);
