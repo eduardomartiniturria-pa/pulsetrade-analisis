@@ -8,18 +8,21 @@
 <meta name="theme-color" content="#0a0f1a">
 <style>
   *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  /* (29/11) Vista más grande: base 18px en el celular y 20px en pantallas anchas, con columna centrada en la notebook */
+  html{font-size:18px}
+  @media(min-width:768px){html{font-size:20px} body{max-width:820px;margin:0 auto;border-left:1px solid #1a2332;border-right:1px solid #1a2332}}
   body{background:#0a0f1a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;min-height:100vh;padding-bottom:100px}
   .header{background:#0d1321;padding:14px 16px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #1a2332;position:sticky;top:0;z-index:100}
   .header-left{display:flex;align-items:center;gap:12px}
-  .logo-icon{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#06b6d4,#0891b2);display:flex;align-items:center;justify-content:center;font-size:1.3rem;box-shadow:0 0 12px rgba(6,182,212,0.3)}
+  .logo-icon{width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,#06b6d4,#0891b2);display:flex;align-items:center;justify-content:center;font-size:1.3rem;box-shadow:0 0 12px rgba(6,182,212,0.3)}
   .header-title{font-size:1.2rem;font-weight:700;color:#f8fafc}
   .header-sub{font-size:0.7rem;color:#64748b;margin-top:1px}
   .header-actions{display:flex;gap:10px}
-  .header-btn{width:38px;height:38px;border-radius:10px;background:#1a2332;border:1px solid #2d3a4f;display:flex;align-items:center;justify-content:center;font-size:1.1rem;color:#94a3b8;cursor:pointer}
+  .header-btn{width:44px;height:44px;border-radius:10px;background:#1a2332;border:1px solid #2d3a4f;display:flex;align-items:center;justify-content:center;font-size:1.1rem;color:#94a3b8;cursor:pointer}
   .header-btn.active{background:linear-gradient(135deg,#06b6d4,#0891b2);border-color:transparent;color:#fff;box-shadow:0 0 12px rgba(6,182,212,0.4)}
   .asset-block{margin-top:8px}
   .asset-block-header{display:flex;align-items:center;gap:8px;padding:18px 16px 4px}
-  .asset-block-title{font-size:1.05rem;font-weight:800;color:#f8fafc}
+  .asset-block-title{font-size:1.25rem;font-weight:800;color:#f8fafc}
   .price-card{background:#1a2332;border-radius:14px;padding:14px 16px;border:1px solid #2d3a4f;margin:8px 16px}
   .price-label{font-size:0.8rem;color:#64748b;margin-bottom:4px}
   .price-main{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -55,7 +58,7 @@
   .level-box.entry{border-color:rgba(59,130,246,0.25)}
   .level-box.sl{border-color:rgba(239,68,68,0.25)}
   .level-box.tp{border-color:rgba(34,197,94,0.25)}
-  .level-label{font-size:0.65rem;color:#64748b;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:6px;font-weight:600}
+  .level-label{font-size:0.72rem;color:#64748b;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:6px;font-weight:600}
   .level-value{font-size:1.15rem;font-weight:700;font-family:'SF Mono',monospace;letter-spacing:-0.5px}
   .level-value.entry{color:#f8fafc}
   .level-value.sl{color:#f87171}
@@ -70,18 +73,18 @@
   .signal-footer{display:flex;justify-content:space-between;font-size:0.7rem;color:#64748b;margin-top:10px}
   .signal-time{font-size:1.15rem}
   .divider{height:1px;background:#1a2332;margin:8px 16px}
-  .section-label-hist{font-size:0.65rem;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:700;margin:20px 16px 8px}
+  .section-label-hist{font-size:0.72rem;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:700;margin:20px 16px 8px}
   .history-card{background:#1a2332;border-radius:14px;padding:14px;margin:0 16px 8px;border:1px solid #2d3a4f}
   .history-top{display:flex;justify-content:space-between;align-items:center}
   .history-left{font-size:0.85rem;color:#f8fafc;font-weight:600}
   .history-detail{font-size:0.85rem;color:#94a3b8;font-weight:600;margin-top:2px}
   .history-levels{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.05)}
   .history-level-item{display:flex;flex-direction:column}
-  .history-level-label{font-size:0.62rem;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:2px}
+  .history-level-label{font-size:0.72rem;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:2px}
   .history-level-value{font-size:0.85rem;font-weight:700;font-family:'SF Mono',monospace;color:#e2e8f0}
   .history-meta{font-size:0.68rem;color:#64748b;margin-top:6px}
   .history-empty{text-align:center;padding:20px;color:#64748b;font-size:0.8rem}
-  .last-updated{font-size:0.65rem;color:#475569;text-align:center;margin:6px 0}
+  .last-updated{font-size:0.72rem;color:#475569;text-align:center;margin:6px 0}
   .strategies-list{display:flex;flex-direction:column;gap:10px}
   .sessions-bar{display:flex;gap:8px;padding:14px 16px 4px;overflow-x:auto}
   .session-pill{flex:1;min-width:0;padding:10px 6px;border-radius:12px;text-align:center;background:#131a25;border:1px solid #232f42;opacity:0.4;transition:opacity 0.2s}
@@ -90,67 +93,10 @@
   .session-pill.open .session-name{color:#67e8f9}
   .session-dot{width:7px;height:7px;border-radius:50%;background:#475569;display:inline-block;margin-right:5px}
   .session-pill.open .session-dot{background:#22d3ee;box-shadow:0 0 6px #22d3ee}
-  @media(max-width:380px){.signal-action{font-size:2rem}.price-value{font-size:1.3rem}.level-value{font-size:1rem}}
+  @media(max-width:380px){html{font-size:17px}.signal-action{font-size:2.1rem}.level-value{font-size:1.05rem}}
   ::-webkit-scrollbar{width:0;height:0}
-  .period-tabs{display:flex;gap:8px;margin:0 16px 10px}
-  .period-tab{flex:1;padding:9px 0;border-radius:10px;text-align:center;font-size:0.8rem;font-weight:700;background:#151d2b;border:1px solid #232f42;color:#94a3b8;cursor:pointer}
-  .period-tab.active{background:linear-gradient(135deg,#06b6d4,#0891b2);border-color:transparent;color:#fff}
-  .period-list{display:flex;flex-direction:column;gap:8px;margin:0 16px 8px}
-  .period-item{background:#1a2332;border-radius:12px;padding:12px 14px;border:1px solid #2d3a4f;cursor:pointer}
-  .period-item-top{display:flex;justify-content:space-between;align-items:center}
-  .period-item-label{font-size:0.85rem;font-weight:700;color:#f8fafc}
-  .period-item-wr{font-size:0.78rem;font-weight:700}
   .positive{color:#4ade80}
   .negative{color:#f87171}
-  .period-item-wr.positive{color:#4ade80}
-  .period-item-wr.negative{color:#f87171}
-  .period-item-sub{font-size:0.72rem;color:#64748b;margin-top:2px}
-  /* (30/10) Cada día/semana/mes es una pestaña desplegable: cerrada por defecto, el detalle va adentro */
-  .period-item-chev{display:inline-block;width:14px;margin-right:6px;color:#64748b;font-size:0.65rem;transition:transform .15s}
-  .period-item.open .period-item-chev{transform:rotate(90deg);color:#38bdf8}
-  .period-item-summary{font-size:0.72rem;font-weight:700;color:#64748b}
-  .period-item-summary.positive{color:#4ade80}
-  .period-item-summary.negative{color:#f87171}
-  .period-item-body{display:none;margin-top:10px;cursor:default}
-  .period-item.open .period-item-body{display:block}
-  .period-detail{background:#151d2b;border-radius:12px;border:1px solid #232f42;padding:12px 14px;margin-top:6px}
-  .period-detail-title{font-size:0.8rem;font-weight:700;color:#38bdf8;margin-bottom:8px}
-  .period-strategy-row{display:flex;justify-content:space-between;padding:4px 0;font-size:0.75rem;border-top:1px solid #1e293b}
-  .period-strategy-row:first-of-type{border-top:none}
-  .period-strategy-label{color:#cbd5e1}
-  .period-strategy-value{color:#94a3b8;font-weight:600}
-  .period-empty{text-align:center;padding:16px;color:#64748b;font-size:0.8rem}
-  .pie-block{display:flex;align-items:center;gap:18px;padding:4px 2px 14px}
-  .pie-svg{width:96px;height:96px;flex-shrink:0}
-  .pie-summary-total{font-size:1.3rem;font-weight:800;color:#f8fafc}
-  .pie-summary-wr{font-size:0.85rem;font-weight:700;margin-top:2px}
-  .pie-summary-wr.positive{color:#4ade80}
-  .pie-summary-wr.negative{color:#f87171}
-  .pie-summary-legend{display:flex;gap:12px;margin-top:6px;font-size:0.72rem;color:#94a3b8}
-  .pie-legend-dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:4px}
-  .pie-legend-dot.win{background:#4ade80}
-  .pie-legend-dot.loss{background:#f87171}
-  .asset-selector{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
-  .asset-pill{padding:8px 12px;border-radius:10px;font-size:0.78rem;font-weight:700;background:#151d2b;border:1px solid #232f42;color:#94a3b8;cursor:pointer;display:flex;align-items:center;gap:6px}
-  .asset-pill.active{background:linear-gradient(135deg,#06b6d4,#0891b2);border-color:transparent;color:#fff}
-  .asset-pill-count{font-size:0.68rem;background:rgba(255,255,255,0.15);padding:1px 6px;border-radius:8px}
-  .asset-summary-title{font-size:0.8rem;font-weight:700;color:#38bdf8;margin-bottom:8px}
-  /* Desglose visual por activo: todos los activos con actividad en el período se muestran juntos, cada uno con sus estrategias como mini-barras ganadas/perdidas. */
-  .asset-block{background:#151d2b;border-radius:12px;border:1px solid #232f42;padding:12px 14px;margin-bottom:10px}
-  .asset-block-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
-  .asset-block-name{font-size:0.9rem;font-weight:800;color:#f8fafc;letter-spacing:0.3px}
-  .asset-block-wr{font-size:0.72rem;font-weight:700}
-  .asset-block-wr.positive{color:#4ade80}
-  .asset-block-wr.negative{color:#f87171}
-  .asset-block-summary{font-size:0.68rem;color:#94a3b8;margin-bottom:8px}
-  .strategy-bar-row{margin-bottom:7px}
-  .strategy-bar-row:last-child{margin-bottom:0}
-  .strategy-bar-top{display:flex;justify-content:space-between;font-size:0.68rem;margin-bottom:3px}
-  .strategy-bar-label{color:#cbd5e1;font-weight:600}
-  .strategy-bar-value{color:#64748b;font-weight:600}
-  .strategy-bar-track{display:flex;height:7px;border-radius:4px;overflow:hidden;background:#0d1420}
-  .strategy-bar-win{background:#4ade80}
-  .strategy-bar-loss{background:#f87171}
   /* (27/11) Tablero de tendencia diaria dentro de cada activo y panel de rentabilidad por estrategia */
   .trend-card{background:#1a2332;border:1px solid #2d3a4f;border-radius:20px;margin:0 16px 16px;padding:16px}
   .trend-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
@@ -194,23 +140,15 @@
 <div class="section-label-hist">Historial reciente</div>
 <div id="history"></div>
 
-<div class="section-label-hist">Historial de resultados</div>
-<div class="period-tabs" id="periodTabs">
-  <div class="period-tab active" data-period="day">Día</div>
-  <div class="period-tab" data-period="week">Semana</div>
-  <div class="period-tab" data-period="month">Mes</div>
-</div>
-<div class="period-list" id="periodList"></div>
 
 <div class="last-updated" id="status">Cargando...</div>
 
 <script>
 // (27/11) Los 4 activos de la app: XAUUSD y US500 con tendencia diaria + señales en vivo; BTCUSD y ETHUSD solo con
 // tendencia diaria (no están en el ciclo de 15 min). EURUSD y GBPUSD están pausados y ya no ocupan la pantalla principal.
-// HISTORY_ASSET_ORDER conserva todos los activos SOLO para el historial por período, así lo operado antes sigue en las estadísticas.
+// (29/11) Se quitó de la vista el historial por Día/Semana/Mes; los endpoints /api/history/* del servidor siguen intactos.
 const ASSET_ORDER = ['XAUUSD','US500','BTCUSD','ETHUSD'];
 const LIVE_ASSETS = ['XAUUSD','US500'];
-const HISTORY_ASSET_ORDER = ['XAUUSD','EURUSD','US500','GBPUSD','BTCUSD','ETHUSD'];
 let lastState = null;
 
 function fmt(n, d) { return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toFixed(d); }
@@ -566,242 +504,6 @@ async function refresh() {
   }
 }
 
-// ---------------------------------------------------------
-// Historial navegable por día/semana/mes. Solo lectura: consume /api/history/days y /api/history/:period/:date
-// (server.js), que leen los keys closed_signals:YYYY-MM-DD que engine.js escribe cuando una señal se resuelve win/loss.
-// ---------------------------------------------------------
-let currentPeriod = 'day';
-let closedDays = []; // YYYY-MM-DD ascendente, viene de /api/history/days
-
-function mondayOf(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00`);
-  const dow = d.getDay();
-  const diffToMonday = dow === 0 ? -6 : 1 - dow;
-  d.setDate(d.getDate() + diffToMonday);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-function monthOf(dateStr) { return dateStr.slice(0, 7); } // YYYY-MM
-
-function fmtDayLabel(dateStr) {
-  return new Date(`${dateStr}T00:00:00`).toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: 'short' });
-}
-function fmtWeekLabel(mondayStr) {
-  const d = new Date(`${mondayStr}T00:00:00`);
-  const sunday = new Date(d); sunday.setDate(d.getDate() + 6);
-  const fmtShort = x => x.toLocaleDateString('es-AR', { day: '2-digit', month: 'short' });
-  return `Semana del ${fmtShort(d)} al ${fmtShort(sunday)}`;
-}
-function fmtMonthLabel(monthStr) {
-  const [y, m] = monthStr.split('-');
-  return new Date(`${y}-${m}-01T00:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
-}
-
-function strategyLabel(key) {
-  const found = ALL_STRATEGY_LIST.find(s => s.key === key);
-  return found ? found.label : key;
-}
-
-async function fetchPeriodSummary(period, anchorDate) {
-  return fetch(`/api/history/${period}/${anchorDate}`).then(r => r.json());
-}
-
-// Torta Ganadas/Perdidas en SVG (donut de dos colores): círculo rojo de fondo (100%) y encima un arco verde
-// proporcional a las ganadas. Sin librería externa.
-function pieChartSvg(wins, losses) {
-  const r = 46, circ = +(2 * Math.PI * r).toFixed(2);
-  const total = wins + losses;
-  if (!total) {
-    return `<svg viewBox="0 0 120 120" class="pie-svg"><circle cx="60" cy="60" r="${r}" fill="none" stroke="#232f42" stroke-width="16"/></svg>`;
-  }
-  const winLen = +((wins / total) * circ).toFixed(2);
-  return `<svg viewBox="0 0 120 120" class="pie-svg">
-    <circle cx="60" cy="60" r="${r}" fill="none" stroke="#f87171" stroke-width="16"/>
-    <circle cx="60" cy="60" r="${r}" fill="none" stroke="#4ade80" stroke-width="16"
-      stroke-dasharray="${winLen} ${circ}" transform="rotate(-90 60 60)"/>
-  </svg>`;
-}
-
-// Una fila de estrategia = mini-barra horizontal ganadas(verde)/perdidas(rojo). Se ordena por cantidad de
-// operaciones (no por % de aciertos): con pocas muestras un 100% no es comparable a un 75% con muchas operaciones.
-function strategyBarRow(r) {
-  const winPct = r.count ? +((r.wins / r.count) * 100).toFixed(1) : 0;
-  const lossPct = 100 - winPct;
-  // (25/9) Se muestra el R total (rentabilidad real) al lado del %: el winrate solo no dice si la estrategia rinde.
-  const rClass = (r.totalR ?? 0) >= 0 ? 'positive' : 'negative';
-  const rText = r.totalR !== null && r.totalR !== undefined
-    ? ` · <span class="${rClass}">${r.totalR > 0 ? '+' : ''}${r.totalR}R</span>` : '';
-  return `<div class="strategy-bar-row">
-    <div class="strategy-bar-top">
-      <span class="strategy-bar-label">${strategyLabel(r.key)}</span>
-      <span class="strategy-bar-value">${r.wins}G/${r.losses}P · ${r.winRate}%${rText}</span>
-    </div>
-    <div class="strategy-bar-track">
-      <div class="strategy-bar-win" style="width:${winPct}%"></div>
-      <div class="strategy-bar-loss" style="width:${lossPct}%"></div>
-    </div>
-  </div>`;
-}
-
-// Un bloque por activo dentro del período, con su winrate, su R y todas sus estrategias como mini-barras.
-// (Nombre distinto a renderAssetBlock(symbol), que arma las tarjetas en vivo: el mismo nombre las hubiera pisado.)
-function renderPeriodAssetBlock(sym, assetSummary) {
-  const rows = [...assetSummary.strategyBreakdown].sort((a, b) => b.count - a.count);
-  const wrClass = assetSummary.winRate >= 50 ? 'positive' : 'negative';
-  const rClass = (assetSummary.totalR ?? 0) >= 0 ? 'positive' : 'negative';
-  const rText = assetSummary.totalR !== null && assetSummary.totalR !== undefined
-    ? ` · <span class="${rClass}">${assetSummary.totalR > 0 ? '+' : ''}${assetSummary.totalR}R</span>` : '';
-  return `<div class="asset-block">
-    <div class="asset-block-header">
-      <span class="asset-block-name">${sym}</span>
-      <span class="asset-block-wr ${wrClass}">Winrate ${assetSummary.winRate}%${rText}</span>
-    </div>
-    <div class="asset-block-summary">✅ ${assetSummary.wins} ganadas · 🛑 ${assetSummary.losses} perdidas · ${assetSummary.total} op.</div>
-    ${rows.map(strategyBarRow).join('')}
-  </div>`;
-}
-
-// (30/10) buildPeriodDetailHtml() solo DEVUELVE el HTML del período; cada día/semana/mes lo muestra dentro de su
-// propia pestaña desplegable (ver togglePeriodItem).
-function buildPeriodDetailHtml(summary) {
-  if (!summary || !summary.total) {
-    return '<div class="period-detail"><div class="period-empty">Sin señales cerradas en este período.</div></div>';
-  }
-  const bySymbol = summary.bySymbol || {};
-  // Todos los activos con al menos 1 operación cerrada en el período, ordenados por volumen.
-  const activeAssets = HISTORY_ASSET_ORDER
-    .filter(sym => bySymbol[sym] && bySymbol[sym].total)
-    .sort((a, b) => bySymbol[b].total - bySymbol[a].total);
-
-  const wrClass = summary.winRate >= 50 ? 'positive' : 'negative';
-  // (25/9) Rentabilidad real del período completo, junto al winrate.
-  const rClass = (summary.totalR ?? 0) >= 0 ? 'positive' : 'negative';
-  const rText = summary.totalR !== null && summary.totalR !== undefined
-    ? `${summary.totalR > 0 ? '+' : ''}${summary.totalR}R` : '—';
-  return `<div class="period-detail">
-    <div class="pie-block">
-      ${pieChartSvg(summary.wins, summary.losses)}
-      <div>
-        <div class="pie-summary-total">${summary.total} operaciones</div>
-        <div class="pie-summary-wr ${wrClass}">Winrate ${summary.winRate}%</div>
-        <div class="pie-summary-wr ${rClass}">Rentabilidad ${rText} <span style="opacity:.7;font-weight:400">(${summary.avgR !== null && summary.avgR !== undefined ? (summary.avgR > 0 ? '+' : '') + summary.avgR : '—'}R prom./operación)</span></div>
-        <div class="pie-summary-legend">
-          <span><span class="pie-legend-dot win"></span>${summary.wins} ganadas</span>
-          <span><span class="pie-legend-dot loss"></span>${summary.losses} perdidas</span>
-        </div>
-      </div>
-    </div>
-    ${activeAssets.map(sym => renderPeriodAssetBlock(sym, bySymbol[sym])).join('')}
-  </div>`;
-}
-
-// Abre/cierra una pestaña (día, semana o mes). El detalle se pide al servidor la primera vez que se abre y queda
-// guardado en esa pestaña; en el encabezado se muestra el resumen (operaciones, G/P y R).
-async function togglePeriodItem(item, period, anchorDate) {
-  const body = item.querySelector('.period-item-body');
-  const willOpen = !item.classList.contains('open');
-  if (willOpen) item.classList.add('open'); else item.classList.remove('open');
-  if (!willOpen || item.dataset.loaded === '1') return;
-  body.innerHTML = '<div class="period-empty">Cargando…</div>';
-  try {
-    const summary = await fetchPeriodSummary(period, anchorDate);
-    body.innerHTML = buildPeriodDetailHtml(summary);
-    item.dataset.loaded = '1';
-    const sumEl = item.querySelector('.period-item-summary');
-    if (sumEl) {
-      if (summary && summary.total) {
-        const r = summary.totalR;
-        const rTxt = (r !== null && r !== undefined) ? ` · ${r > 0 ? '+' : ''}${r}R` : '';
-        sumEl.textContent = `${summary.total} op. · ${summary.wins}G/${summary.losses}P${rTxt}`;
-        sumEl.className = 'period-item-summary ' + ((r ?? 0) >= 0 ? 'positive' : 'negative');
-      } else {
-        sumEl.textContent = 'sin operaciones';
-      }
-    }
-  } catch (e) {
-    body.innerHTML = '<div class="period-empty">No se pudo cargar este período. Cerrá y volvé a abrir la pestaña para reintentar.</div>';
-  }
-}
-
-function mkEl(tag, cls, text) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-}
-
-function renderPeriodList() {
-  const listEl = document.getElementById('periodList');
-  if (!closedDays.length) {
-    listEl.innerHTML = '<div class="period-empty">Todavía no hay señales cerradas registradas para el historial por período.</div>';
-    return;
-  }
-  let groups; // array de { anchorDate, label }
-  if (currentPeriod === 'day') {
-    groups = [...closedDays].reverse().map(d => ({ anchorDate: d, label: fmtDayLabel(d) }));
-  } else if (currentPeriod === 'week') {
-    const seen = new Set();
-    groups = [];
-    [...closedDays].reverse().forEach(d => {
-      const monday = mondayOf(d);
-      if (seen.has(monday)) return;
-      seen.add(monday);
-      groups.push({ anchorDate: monday, label: fmtWeekLabel(monday) });
-    });
-  } else {
-    const seen = new Set();
-    groups = [];
-    [...closedDays].reverse().forEach(d => {
-      const month = monthOf(d);
-      if (seen.has(month)) return;
-      seen.add(month);
-      groups.push({ anchorDate: `${month}-01`, label: fmtMonthLabel(month) });
-    });
-  }
-
-  const period = currentPeriod;
-  listEl.innerHTML = '';
-  groups.forEach(g => {
-    const item = mkEl('div', 'period-item');
-    const top = mkEl('div', 'period-item-top');
-    const label = mkEl('span', 'period-item-label');
-    label.appendChild(mkEl('span', 'period-item-chev', '▶'));
-    label.appendChild(document.createTextNode(g.label));
-    top.appendChild(label);
-    top.appendChild(mkEl('span', 'period-item-summary'));
-    item.appendChild(top);
-    item.appendChild(mkEl('div', 'period-item-body'));
-    // solo el encabezado abre/cierra: tocar adentro del detalle no lo cierra
-    top.addEventListener('click', () => togglePeriodItem(item, period, g.anchorDate));
-    listEl.appendChild(item);
-  });
-
-  // Solo el más reciente arranca abierto; el resto, cerrado.
-  if (listEl.firstChild) togglePeriodItem(listEl.firstChild, period, groups[0].anchorDate);
-}
-
-function setupPeriodTabs() {
-  document.getElementById('periodTabs').addEventListener('click', (e) => {
-    const tab = e.target.closest('.period-tab');
-    if (!tab) return;
-    document.querySelectorAll('.period-tab').forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    currentPeriod = tab.dataset.period;
-    renderPeriodList();
-  });
-}
-
-async function loadClosedDaysAndRenderPeriodList() {
-  try {
-    const data = await fetch('/api/history/days').then(r => r.json());
-    closedDays = data.days || [];
-  } catch (e) {
-    closedDays = [];
-  }
-  renderPeriodList();
-}
-
-setupPeriodTabs();
-loadClosedDaysAndRenderPeriodList();
 
 setupPush();
 refresh();
