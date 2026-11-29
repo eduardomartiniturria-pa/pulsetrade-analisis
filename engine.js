@@ -1,6 +1,7 @@
 // ============================================================
-// PULSE TRADE v4.8.41 - MOTOR DE SEÑALES PROFESIONAL
+// PULSE TRADE v4.8.42 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.42 (29/11): trend-backtest.js v3.4 descarta las velas diarias de sabado y domingo en oro y US500 (y EUR/GBP, pausados): el 29/11 el tablero del oro mostro una vela del sabado con el mercado cerrado. NO cambia estrategias ni señales. Solo sube la version para que el tablero y los backtests de tendencia se recalculen una vez tras el deploy.
 // Cambios v4.8.41 (29/11): PROTECCION CONTRA OPERACIONES CRUZADAS CON LA TENDENCIA. NO toca estrategias, filtros, umbrales, SL/TP ni el sistema de tendencia.
 //  1) checkUsdExposureCap(): si el tablero de tendencia (solo compras) tiene una posicion abierta, o una ENTRADA pendiente de la ultima vela diaria, en un activo, una señal de corto plazo en VENTA de ese mismo activo se bloquea (kind 'trend_opposite'). Las de compra pasan. Queda en /api/state -> diagnostics.usdCap. Apagar: CONFIG.USD_EXPOSURE_CAP.trendGuard = false.
 //  2) checkUsdExposureCap(): tope de riesgo abierto total (TREND_RISK_CAP_PCT = 2%). Suma el riesgo de las posiciones de tendencia abiertas (BTC y ETH comparten un cupo de 0,5) + el tamaño sugerido de las señales de corto plazo reales abiertas + una señal nueva (supuesto 0,5). Si pasa del tope, la señal nueva se bloquea (kind 'risk_cap'). Ajustar: CONFIG.USD_EXPOSURE_CAP.trendGuardNewRiskWeight.
@@ -558,7 +559,7 @@
 const { sendPushToAll } = require('./subscriptions');
 const CustomStrategies = require('./custom-strategies');
 const ExitAssist = require('./exit-assist'); // v4.8.26: solo medicion y aviso de agotamiento
-const ENGINE_VERSION = '4.8.41'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
+const ENGINE_VERSION = '4.8.42'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
 // v4.8.33 (6/11): backtest en R. Si el archivo falta o no carga, el motor sigue sin backtest (no se cae).
 let BacktestReport = null;
 try { BacktestReport = require('./backtest-report'); } catch (e) { console.warn('[backtest-report] no se pudo cargar:', e.message); }
