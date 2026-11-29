@@ -55,7 +55,7 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
       // se exponían acá — el panel no tenía forma de mostrarlas mientras estaban activas.
       customSignals: state.lastCustomDisplay || {},
       prices: state.livePrices || {},
-      history: (state.signalHistory || []).slice(-50).reverse(),
+      history: (state.signalHistory || []).slice(0, 50).reverse(), // v4.8.41: las 50 mas nuevas (mismo orden de siempre); antes slice(-50) solo funcionaba porque el limite del historial tambien es 50
       // Ganadas/perdidas (y R promedio) por símbolo + estrategia, para la tabla comparativa
       // del panel (renderStrategyStatsTable en index.html). Faltaba exponerlo acá — el campo
       // ya existía en engine.js (state.strategyStatsBySymbol) pero nunca llegaba al frontend.
@@ -113,6 +113,76 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
       subscriberCount: getCount(),
       updatedAt: Date.now()
     });
+  });
+
+  // v4.8.41 (29/11): version liviana de /api/state para pegar en el chat desde el celular (menos de ~6 KB).
+  // Solo lectura: no toca estado ni lógica. Resultados reales = archivo diario closed_signals:* (sin sombra).
+  app.get('/api/diag', (req, res) => {
+    const pick = (o, keys) => { if (!o) return null; const r = {}; keys.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; }); return r; };
+    try {
+      const d = getDiagnostics();
+      // Mercado
+      const market = {};
+      Object.keys(ASSETS).forEach(sym => {
+        const m = getMarketStatus(sym) || {};
+        market[sym] = { open: m.open, phase: m.phase, resumesAtUtc: m.resumesAtUtc || null };
+      });
+      // Tablero de tendencia (solo lo necesario para operar)
+      const tb = d.trendBoard;
+      const board = tb ? { dayRun: tb.dayRun, status: d.trendBoardStatus, symbols: Object.fromEntries(Object.entries(tb.symbols || {}).map(([sym, b]) => [sym, {
+        fecha: b.fecha, cierre: b.cierre, entradaSiCierraSobre: b.entradaSiCierraSobre, salidaSiCierraBajo: b.salidaSiCierraBajo,
+        estado: b.estadoSistema, evento: b.evento, riesgoRelativo: b.riesgoRelativo, filtroSwap: b.filtroSwap, operable: b.operable,
+        rapido20_10: b.rapido20_10 ? { entradaSiCierraSobre: b.rapido20_10.entradaSiCierraSobre, salidaSiCierraBajo: b.rapido20_10.salidaSiCierraBajo, estado: b.rapido20_10.estadoSistema, evento: b.rapido20_10.evento } : undefined
+      }])) } : { status: d.trendBoardStatus };
+      // Backtest de tendencia: grupos foco/cripto por variante
+      const tbt = d.trendBacktest;
+      const trendBt = tbt ? { status: d.trendBacktestStatus, generatedAt: tbt.generatedAt, engineVersion: tbt.engineVersion, variants: Object.fromEntries(Object.entries(tbt.variants || {}).map(([name, v]) => [name, {
+        foco: v.grupoFoco ? { all: pick(v.grupoFoco.all, ['n', 'avgR', 'profitFactor', 'maxDrawdownR']), t60: pick(v.grupoFoco.first60pct, ['n', 'avgR']), t40: pick(v.grupoFoco.last40pct, ['n', 'avgR']) } : null,
+        cripto: v.grupoCripto ? { all: pick(v.grupoCripto.all, ['n', 'avgR', 'profitFactor', 'maxDrawdownR']) } : null
+      }])) } : { status: d.trendBacktestStatus };
+      // Backtest de la app (variante actual): por estrategia y activo
+      const br = d.backtestReport;
+      const appBt = { status: d.backtestReportStatus };
+      if (br && br.variants && br.variants.actual) {
+        appBt.generatedAt = br.generatedAt; appBt.engineVersion = br.engineVersion; appBt.totalTrades = br.variants.actual.totalTrades;
+        appBt.byStrategy = Object.fromEntries(Object.entries(br.variants.actual.byStrategy || {}).map(([k, v]) => [k, {
+          all: v.all && pick(v.all.registered, ['n', 'avgR', 'totalR', 'profitFactor']),
+          bySymbol: Object.fromEntries(Object.entries(v.bySymbol || {}).map(([sym, x]) => [sym, pick(x.registered, ['n', 'avgR', 'totalR'])]))
+        }]));
+      }
+      // Resultados reales cerrados (archivo diario), por activo y estrategia
+      let live = null;
+      try {
+        const days = JSON.parse(localStorage.getItem('closed_signals_days') || '[]');
+        const all = [];
+        days.forEach(dk => getClosedSignalsForDay(dk).forEach(e => all.push(e)));
+        const bySym = groupBySymbol(all);
+        live = { dias: days.length, total: summarizeClosedSignals(all) };
+        live.total = { wins: live.total.wins, losses: live.total.losses, totalR: live.total.totalR, avgR: live.total.avgR };
+        live.porActivo = Object.fromEntries(Object.entries(bySym).map(([sym, x]) => [sym, { wins: x.wins, losses: x.losses, totalR: x.totalR, avgR: x.avgR,
+          estrategias: Object.fromEntries((x.strategyBreakdown || []).map(b => [b.key, { w: b.wins, l: b.losses, totalR: b.totalR, avgR: b.avgR }])) }]));
+      } catch (e) { live = { error: e.message }; }
+      const us500 = ASSETS.US500 || {};
+      const tbUs = tb && tb.symbols && tb.symbols.US500;
+      res.json({
+        engineVersion: d.engineVersion,
+        updatedAt: Date.now(),
+        uptimeMin: Math.round(process.uptime() / 60),
+        disabledBySymbol: d.disabledBySymbol,
+        shadow: CONFIG.SHADOW_MODE,
+        mercado: market,
+        proveedores: d.providerUsage,
+        tendencia: board,
+        backtestTendencia: trendBt,
+        backtestApp: appBt,
+        resultadosReales: live,
+        bloqueosExposicion: d.usdCap || {},
+        escalaUS500: { multiplicador: us500.priceMultiplier || null, cierreTablero: tbUs ? tbUs.cierre : null, fechaTablero: tbUs ? tbUs.fecha : null, nota: 'cierreTablero / multiplicador = cierre de SPY; comparar el cierre de tablero con el cierre publicado del S&P 500 (diferencia aceptable menos de 0,3%)' },
+        suscriptores: getCount()
+      });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    }
   });
 
   // NUEVO (20/9): avance del modo sombra — por activo en sombra y estrategia, cuántas operaciones
