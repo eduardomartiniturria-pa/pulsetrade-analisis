@@ -129,14 +129,14 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
       });
       // Tablero de tendencia (solo lo necesario para operar)
       const tb = d.trendBoard;
-      const board = tb ? { dayRun: tb.dayRun, status: d.trendBoardStatus, symbols: Object.fromEntries(Object.entries(tb.symbols || {}).map(([sym, b]) => [sym, {
+      const board = tb ? { dayRun: tb.dayRun, status: d.trendBoardStatus, notas: tb.notes || [], symbols: Object.fromEntries(Object.entries(tb.symbols || {}).map(([sym, b]) => [sym, {
         fecha: b.fecha, cierre: b.cierre, entradaSiCierraSobre: b.entradaSiCierraSobre, salidaSiCierraBajo: b.salidaSiCierraBajo,
         estado: b.estadoSistema, evento: b.evento, riesgoRelativo: b.riesgoRelativo, filtroSwap: b.filtroSwap, operable: b.operable,
         rapido20_10: b.rapido20_10 ? { entradaSiCierraSobre: b.rapido20_10.entradaSiCierraSobre, salidaSiCierraBajo: b.rapido20_10.salidaSiCierraBajo, estado: b.rapido20_10.estadoSistema, evento: b.rapido20_10.evento } : undefined
       }])) } : { status: d.trendBoardStatus };
       // Backtest de tendencia: grupos foco/cripto por variante
       const tbt = d.trendBacktest;
-      const trendBt = tbt ? { status: d.trendBacktestStatus, generatedAt: tbt.generatedAt, engineVersion: tbt.engineVersion, variants: Object.fromEntries(Object.entries(tbt.variants || {}).map(([name, v]) => [name, {
+      const trendBt = tbt ? { status: d.trendBacktestStatus, notas: tbt.notes || [], generatedAt: tbt.generatedAt, engineVersion: tbt.engineVersion, variants: Object.fromEntries(Object.entries(tbt.variants || {}).map(([name, v]) => [name, {
         foco: v.grupoFoco ? { all: pick(v.grupoFoco.all, ['n', 'avgR', 'profitFactor', 'maxDrawdownR']), t60: pick(v.grupoFoco.first60pct, ['n', 'avgR']), t40: pick(v.grupoFoco.last40pct, ['n', 'avgR']) } : null,
         cripto: v.grupoCripto ? { all: pick(v.grupoCripto.all, ['n', 'avgR', 'profitFactor', 'maxDrawdownR']) } : null
       }])) } : { status: d.trendBacktestStatus };
