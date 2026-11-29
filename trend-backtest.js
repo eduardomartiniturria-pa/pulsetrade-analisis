@@ -1,10 +1,11 @@
 'use strict';
 // ============================================================
-// PULSE TRADE - trend-backtest.js v3.3 (28/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
+// PULSE TRADE - trend-backtest.js v3.4 (29/11) - BACKTEST Y TABLERO DE TENDENCIA EN VELAS DIARIAS
 // ============================================================
 // SOLO MEDICION Y AVISO. No genera señales de la app, no toca estrategias ni nada que opere en vivo.
 // v2: ademas del backtest, runBoard() calcula el TABLERO DIARIO de tendencia (niveles, stop sugerido y eventos de
 // entrada/salida/stop del sistema 55/20 de solo compras) para operarlo a mano en MT5 desde el celular.
+// v3.4 (29/11): se descartan las velas diarias de SABADO y DOMINGO (UTC) en XAUUSD, US500, EURUSD y GBPUSD (sinFinDeSemana). Motivo: el 29/11 el tablero del oro trajo una vela del sabado 28/11 (mercado cerrado, cierre 3654,49 contra 3654,40 del viernes). Una vela asi cuenta como un dia mas del canal de 55 y mete un rango casi cero en el ATR(20) (stop mas chico y niveles corridos). El historico de 20 años ya viene solo con dias habiles (~261 velas por año), asi que el resultado del backtest NO cambia. Cripto (BTC y ETH) opera 7 dias y queda igual. Cada descarte se anota en `notes`.
 // v3 (26/11):
 //  - CORRECCION: el corte 60/40 de los grupos (foco, cripto, todos) usaba la fecha del activo mas corto (ETH) para
 //    todos. Ahora cada operacion se asigna al tramo segun el corte PROPIO de su activo.
@@ -67,6 +68,16 @@ const CUPO_CRIPTO_REL = 0.5;   // BTC y ETH cuentan como UN solo cupo: el total 
 const TOPE_RIESGO_ABIERTO_PCT = 2; // tope de riesgo abierto total (% de la cuenta), informativo
 const BOARD_PARAMS = { entryN: 55, exitN: 20, longOnly: true };
 const FAST_PARAMS = { entryN: 20, exitN: 10, longOnly: true };
+
+// v3.4: velas de fin de semana (UTC) en activos que cierran sabado y domingo = dato fantasma; se descartan y se anota cuantas.
+const SOLO_DIAS_HABILES = { XAUUSD: true, US500: true, EURUSD: true, GBPUSD: true };
+function sinFinDeSemana(sym, candles, notes) {
+  if (!SOLO_DIAS_HABILES[sym] || !candles || !candles.length) return candles;
+  const out = candles.filter(c => { const d = new Date(c.time).getUTCDay(); return d !== 0 && d !== 6; });
+  const n = candles.length - out.length;
+  if (n > 0 && notes) notes.push(`${sym}: ${n} vela(s) diaria(s) de fin de semana descartada(s) (mercado cerrado; no cuentan como dia del canal ni del ATR)`);
+  return out;
+}
 
 function swapDia(deps, sym) {
   const o = deps && deps.swapLargoDia ? deps.swapLargoDia[sym] : undefined;
@@ -212,6 +223,7 @@ async function run(deps) {
     if (candles && candles.length) {
       const todayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS;
       candles = candles.filter(c => c.time < todayStart); // solo velas cerradas
+      candles = sinFinDeSemana(sym, candles, report.notes);
     }
     if (!candles || candles.length < MIN_BARS) { report.notes.push(`${sym}: pocas velas diarias (${candles ? candles.length : 0}), se omite.`); continue; }
     series[sym] = candles;
@@ -308,6 +320,7 @@ async function runBoard(deps) {
     if (candles && candles.length) {
       const todayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS;
       candles = candles.filter(c => c.time < todayStart); // solo velas cerradas
+      candles = sinFinDeSemana(sym, candles, board.notes);
     }
     if (!candles || candles.length < 120) {
       board.notes.push(`${sym}: pocas velas diarias (${candles ? candles.length : 0}), se omite.`);
@@ -337,4 +350,4 @@ async function runBoard(deps) {
   return board;
 }
 
-module.exports = { run, runBoard, boardFor, simulate, stats, VARIANTS };
+module.exports = { run, runBoard, boardFor, simulate, stats, VARIANTS, sinFinDeSemana };
