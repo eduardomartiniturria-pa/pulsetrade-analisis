@@ -29,6 +29,12 @@
   .price-value{font-size:1.6rem;font-weight:700;font-family:'SF Mono',monospace;color:#f8fafc;letter-spacing:-0.5px}
   .price-change{padding:4px 10px;border-radius:8px;font-size:0.75rem;font-weight:600;background:rgba(34,197,94,0.15);color:#4ade80;display:flex;align-items:center;gap:4px}
   .price-change.down{background:rgba(239,68,68,0.15);color:#f87171}
+  .price-note{font-size:0.75rem;color:#fbbf24;margin-top:6px}
+  /* (30/11) Barra de estado: la app avisa sola si el motor funciona, sin tener que revisar /api/state */
+  .health-bar{margin:12px 16px 0;padding:10px 14px;border-radius:12px;font-size:0.85rem;font-weight:700;display:flex;align-items:center;gap:8px}
+  .health-bar.ok{background:rgba(34,197,94,0.12);color:#4ade80;border:1px solid rgba(34,197,94,0.3)}
+  .health-bar.warn{background:rgba(251,191,36,0.12);color:#fbbf24;border:1px solid rgba(251,191,36,0.3)}
+  .health-bar.bad{background:rgba(239,68,68,0.12);color:#f87171;border:1px solid rgba(239,68,68,0.3)}
   .signal-card{border-radius:24px;margin:0 16px 16px;padding:20px;position:relative;overflow:hidden;border:2px solid}
   .signal-card.long{background:linear-gradient(180deg,rgba(34,197,94,0.08),rgba(34,197,94,0.02));border-color:rgba(34,197,94,0.4);box-shadow:0 0 30px rgba(34,197,94,0.1)}
   .signal-card.short{background:linear-gradient(180deg,rgba(239,68,68,0.08),rgba(239,68,68,0.02));border-color:rgba(239,68,68,0.4);box-shadow:0 0 30px rgba(239,68,68,0.1)}
@@ -135,6 +141,7 @@
   </div>
 </div>
 
+<div id="healthBar" class="health-bar warn">⏳ Conectando con el motor…</div>
 <div id="app"></div>
 
 <div class="section-label-hist">Historial reciente</div>
@@ -218,17 +225,61 @@ function renderSessionsBar() {
   }).join('')}</div>`;
 }
 
+// (30/11) Los 4 activos siempre muestran precio:
+// 1) el que manda el servidor (oro y US500 en horario de mercado),
+// 2) BTC y ETH: precio en vivo pedido directo desde el navegador (CoinGecko, y OKX si falla),
+// 3) si no hay nada en vivo: el último cierre diario del tablero de tendencia, aclarando que es un cierre.
+let cryptoLive = {}; // { BTCUSD: { last, change, source, at } }
+const CRYPTO_IDS = { BTCUSD: { cg: 'bitcoin', okx: 'BTC-USDT', name: 'Bitcoin' }, ETHUSD: { cg: 'ethereum', okx: 'ETH-USDT', name: 'Ethereum' } };
+async function refreshCryptoLive() {
+  try {
+    const r = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    Object.entries(CRYPTO_IDS).forEach(([sym, ids]) => {
+      const x = j[ids.cg];
+      if (x && x.usd) cryptoLive[sym] = { last: x.usd, change: x.usd_24h_change, source: 'CoinGecko', at: Date.now() };
+    });
+    return;
+  } catch (e) { /* sigue con OKX */ }
+  await Promise.all(Object.entries(CRYPTO_IDS).map(async ([sym, ids]) => {
+    try {
+      const j = await fetch(`https://www.okx.com/api/v5/market/ticker?instId=${ids.okx}`).then(r => r.json());
+      const t = j && j.data && j.data[0];
+      if (t && t.last) {
+        const last = +t.last, open = +t.open24h;
+        cryptoLive[sym] = { last, change: open ? (last / open - 1) * 100 : null, source: 'OKX', at: Date.now() };
+      }
+    } catch (e) { /* queda el último cierre diario */ }
+  }));
+}
+function priceCardHtml(label, value, change, note) {
+  const hasChange = change !== null && change !== undefined && !isNaN(change);
+  return `<div class="price-card">
+    <div class="price-label">${label}</div>
+    <div class="price-main">
+      <span class="price-value">${value}</span>
+      ${hasChange ? `<span class="price-change ${change < 0 ? 'down' : ''}">${change >= 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(2)}%</span>` : ''}
+    </div>
+    ${note ? `<div class="price-note">${note}</div>` : ''}
+  </div>`;
+}
 function renderPriceCard(symbol) {
   const p = lastState.prices && lastState.prices[symbol];
-  if (!p) return '';
-  const changeClass = p.change < 0 ? 'down' : '';
-  return `<div class="price-card">
-    <div class="price-label">${p.name} · Fuente: ${p.source}</div>
-    <div class="price-main">
-      <span class="price-value">${fmt(p.last, p.decimals)}</span>
-      <span class="price-change ${changeClass}">${p.change >= 0 ? '▲' : '▼'} ${Math.abs(p.change).toFixed(2)}%</span>
-    </div>
-  </div>`;
+  if (p) return priceCardHtml(`${p.name} · Fuente: ${p.source}`, fmt(p.last, p.decimals), p.change, '');
+  const c = cryptoLive[symbol];
+  if (c && Date.now() - c.at < 10 * 60000) return priceCardHtml(`${CRYPTO_IDS[symbol].name} · Fuente: ${c.source} (en vivo)`, fmtN(c.last, 2), c.change, '');
+  const tb = lastState.diagnostics && lastState.diagnostics.trendBoard;
+  const b = tb && tb.symbols && tb.symbols[symbol];
+  const ms = lastState.marketStatus && lastState.marketStatus[symbol];
+  let note = '';
+  if (ms && ms.open === false) {
+    note = ms.resumesAtUtc ? `🌙 Mercado cerrado · reabre ${fmtDateTime(Date.parse(ms.resumesAtUtc))}` : '🌙 Mercado cerrado';
+  } else if (CRYPTO_IDS[symbol]) {
+    note = 'No se pudo obtener el precio en vivo; se muestra el último cierre diario.';
+  }
+  if (b && b.cierre != null) return priceCardHtml(`${symbol} · Último cierre diario (${b.fecha || '--'})`, fmtN(b.cierre, 2), null, note);
+  return priceCardHtml(symbol, '--', null, note || 'Sin precio disponible por ahora.');
 }
 
 // ---------------------------------------------------------
@@ -494,13 +545,24 @@ function render() {
   renderHistory();
 }
 
+function setHealth(cls, text) {
+  const el = document.getElementById('healthBar');
+  el.className = 'health-bar ' + cls;
+  el.textContent = text;
+}
 async function refresh() {
   try {
-    lastState = await fetch('/api/state').then(r => r.json());
+    const [st] = await Promise.all([fetch('/api/state').then(r => r.json()), refreshCryptoLive()]);
+    lastState = st;
     render();
+    // El motor corre cada 15 min: si el último dato tiene más de 20 min, algo se trabó.
+    const ageMin = (Date.now() - lastState.updatedAt) / 60000;
+    if (ageMin > 20) setHealth('warn', `⚠️ El motor no se actualiza desde las ${fmtTime(lastState.updatedAt)} (hace ${Math.round(ageMin)} min)`);
+    else setHealth('ok', `✅ Motor funcionando · último análisis ${fmtTime(lastState.updatedAt)}`);
     document.getElementById('status').textContent = `Actualizado ${fmtTime(lastState.updatedAt)} · ${lastState.subscriberCount} dispositivo(s) recibiendo notificaciones`;
   } catch (e) {
     document.getElementById('status').textContent = 'No se pudo conectar con el servidor.';
+    setHealth('bad', '❌ Sin conexión con el servidor. Reintentando cada 30 segundos…');
   }
 }
 
