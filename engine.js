@@ -1,6 +1,15 @@
 // ============================================================
-// PULSE TRADE v4.8.42 - MOTOR DE SEÑALES PROFESIONAL
+// PULSE TRADE v4.8.43 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.43 (1/12): BTCUSD Y ETHUSD VUELVEN A DAR SEÑALES EN VIVO CON AVISO AL CELULAR (modulo nuevo crypto-channels.js). NO toca estrategias, SL/TP, umbrales, historial ni el ciclo de oro/US500.
+//  Motivo: el backtest externo (velas Binance ene-2025 a nov-2026, spread descontado) mostro que las 4 estrategias de la app pierden en cripto (BTC: Kill Zone +0,09R, London -0,11R, Session Breakout -0,07R, Supply&Demand -0,58R; ETH todas negativas). Lo que si funciono, en las dos mitades del periodo y con el doble de spread, son canales de ruptura comprando y vendiendo.
+//  1) BTCUSD: canal de 1 hora 55/20 (compra si una vela de 1h cierra sobre el maximo de 55 velas, vende si cierra bajo el minimo; sale si cierra al otro lado del canal de 20; stop 2 ATR). Backtest: 269 operaciones, +0,12R por operacion, peor racha 15 perdidas.
+//  2) ETHUSD: canal de 4 horas 20/10, mismo stop. Backtest: 118 operaciones, +0,24R por operacion, peor racha 10 perdidas.
+//  3) runCryptoChannels(): revisa cada minuto si cerro una vela nueva (o, con posicion abierta, cada 4 min para detectar el stop). 1 pedido de velas de 1h por activo a Twelve Data. Avisa por push ENTRADA, SALIDA y STOP.
+//  4) Riesgo: cripto x0,5 con cupo unico BTC+ETH+tendencia diaria (0,5% de la cuenta repartido entre las posiciones cripto abiertas). Una VENTA se descarta si la tendencia diaria tiene ese activo comprado (misma proteccion de v4.8.41).
+//  5) Estado propio (pt_crypto_channels_v1): posicion abierta, operaciones cerradas con su R neto y avisos ya enviados. Se expone en /api/state -> cryptoChannels (y resumen en /api/diag -> canalesCripto). Primera vez: arranca desde la ultima vela cerrada, no avisa entradas viejas.
+//  6) Revision: a las 60 operaciones reales por activo, promedio <= 0R => se apaga; > +0,1R => se queda (misma regla que el oro). Apagar sin tocar codigo: variable de entorno CRYPTO_CHANNELS_DISABLED=1 en Render.
+//  7) ENGINE_VERSION 4.8.43: el tablero y los backtests se recalculan una vez tras el deploy (4 pedidos a Twelve Data + backtests).
 // Cambios v4.8.42 (29/11): trend-backtest.js v3.4 descarta las velas diarias de sabado y domingo en oro y US500 (y EUR/GBP, pausados): el 29/11 el tablero del oro mostro una vela del sabado con el mercado cerrado. NO cambia estrategias ni señales. Solo sube la version para que el tablero y los backtests de tendencia se recalculen una vez tras el deploy.
 // Cambios v4.8.41 (29/11): PROTECCION CONTRA OPERACIONES CRUZADAS CON LA TENDENCIA. NO toca estrategias, filtros, umbrales, SL/TP ni el sistema de tendencia.
 //  1) checkUsdExposureCap(): si el tablero de tendencia (solo compras) tiene una posicion abierta, o una ENTRADA pendiente de la ultima vela diaria, en un activo, una señal de corto plazo en VENTA de ese mismo activo se bloquea (kind 'trend_opposite'). Las de compra pasan. Queda en /api/state -> diagnostics.usdCap. Apagar: CONFIG.USD_EXPOSURE_CAP.trendGuard = false.
@@ -559,10 +568,13 @@
 const { sendPushToAll } = require('./subscriptions');
 const CustomStrategies = require('./custom-strategies');
 const ExitAssist = require('./exit-assist'); // v4.8.26: solo medicion y aviso de agotamiento
-const ENGINE_VERSION = '4.8.42'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
+const ENGINE_VERSION = '4.8.43'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
 // v4.8.33 (6/11): backtest en R. Si el archivo falta o no carga, el motor sigue sin backtest (no se cae).
 let BacktestReport = null;
 try { BacktestReport = require('./backtest-report'); } catch (e) { console.warn('[backtest-report] no se pudo cargar:', e.message); }
+// v4.8.43: canales de ruptura en BTCUSD/ETHUSD (compra y venta). Si el archivo falta o no carga, el motor sigue sin ellos (no se cae).
+let CryptoChannels = null;
+try { CryptoChannels = require('./crypto-channels'); } catch (e) { console.warn('[crypto-channels] no se pudo cargar:', e.message); }
 // v4.8.36: backtest de tendencia en velas diarias (solo medicion).
 let TrendBacktest = null;
 try { TrendBacktest = require('./trend-backtest'); } catch (e) { console.warn('[trend-backtest] no se pudo cargar:', e.message); }
@@ -1143,6 +1155,8 @@ let state = {
   trendBoardStatus: 'pendiente',
   trendBoardRunning: false,
   trendAlertsSent: (() => { try { return JSON.parse(localStorage.getItem('pt_trend_alerts_v1') || '{}') || {}; } catch (e) { return {}; } })(),
+  // v4.8.43: canales de ruptura BTCUSD/ETHUSD. symbols[sym] = estado del sistema (posicion abierta, niveles, ultima vela procesada); closed = operaciones cerradas; alertsSent = avisos ya enviados.
+  cryptoChannels: (() => { try { const v = JSON.parse(localStorage.getItem('pt_crypto_channels_v1') || 'null'); if (v && typeof v === 'object') return { version: 1, symbols: v.symbols || {}, closed: v.closed || [], alertsSent: v.alertsSent || {} }; } catch (e) {} return { version: 1, symbols: {}, closed: [], alertsSent: {} }; })(),
   soundEnabled: localStorage.getItem('pt_sound_enabled') !== 'false',
   persistKeys: localStorage.getItem('pt_persist_keys') === 'true',
   strictMode: localStorage.getItem('pt_strict_mode') === 'true',
@@ -4555,9 +4569,143 @@ async function runTrendBoard(force = false) {
   }
 }
 
+// ---------------------------------------------------------
+// v4.8.43: CANALES DE RUPTURA EN BTCUSD / ETHUSD (ver crypto-channels.js y el changelog 4.8.43).
+// Corre aparte del ciclo de 15 min: pide solo velas de 1h a Twelve Data cuando cerro una vela nueva o hay una posicion abierta.
+// ---------------------------------------------------------
+const CRYPTO_CHANNEL_SYMBOLS = ['BTCUSD', 'ETHUSD'];
+const CRYPTO_CHANNEL_RISK_CUPO_PCT = 0.5; // cupo unico de riesgo cripto (% de la cuenta): base 1% x 0,5; se reparte entre las posiciones cripto abiertas
+let cryptoChannelsRunning = false;
+function saveCryptoChannels() {
+  try { localStorage.setItem('pt_crypto_channels_v1', JSON.stringify(state.cryptoChannels)); } catch (e) { console.warn('[crypto-channels] no se pudo guardar:', e.message); }
+}
+// Cantidad de posiciones cripto abiertas (canales + tendencia diaria), para repartir el cupo de riesgo.
+function cryptoOpenCount(extra) {
+  const cs = state.cryptoChannels;
+  let n = extra || 0;
+  CRYPTO_CHANNEL_SYMBOLS.forEach(sym => {
+    if (cs.symbols[sym] && cs.symbols[sym].pos) n++;
+    if (trendOpenForSymbol(sym)) n++;
+  });
+  return n;
+}
+function notifyCryptoChannelEvent(sym, ev, st) {
+  const cs = state.cryptoChannels;
+  const cfg = CryptoChannels.SYSTEMS[sym];
+  const key = `${sym}:${ev.type}:${ev.barTime}`;
+  if (cs.alertsSent[key]) return;
+  cs.alertsSent[key] = Date.now();
+  const ks = Object.keys(cs.alertsSent);
+  if (ks.length > 200) ks.sort((a, b) => cs.alertsSent[a] - cs.alertsSent[b]).slice(0, ks.length - 200).forEach(k => delete cs.alertsSent[k]);
+  const d = cfg.decimals;
+  const pct = v => String(+v.toFixed(2)).replace('.', ',');
+  const isLong = ev.side === 'long';
+  const dir = isLong ? 'COMPRAR' : 'VENDER';
+  const nIn = cfg.nIn, nOut = cfg.nOut, tf = cfg.hours === 1 ? 'horas' : 'velas de 4h';
+  let title, body;
+  if (ev.type === 'ENTRADA') {
+    const dist = ev.risk;
+    title = `${isLong ? '🟢' : '🔴'} ${cfg.name} (${cfg.label}): ${dir}`;
+    body = `Cerró ${isLong ? 'sobre el máximo' : 'bajo el mínimo'} de ${nIn} ${tf}. Entrada ≈ ${fmt(ev.price, d)} · Stop ${fmt(ev.stop, d)} (${fmt(dist, d)} de distancia, 2 ATR) · Salí si cierra ${isLong ? 'bajo' : 'sobre'} ${fmt(ev.exitLevel, d)}. ` +
+      `Arriesgá como máximo ${pct(ev.riskPct)}% de la cuenta (cupo cripto compartido con BTC/ETH y la tendencia diaria; tope total ${TREND_RISK_CAP_PCT}%). Ganan pocas operaciones pero las ganadoras son grandes: respetá el stop.`;
+  } else if (ev.type === 'SALIDA') {
+    title = `↩️ ${cfg.name} (${cfg.label}): salir del ${isLong ? 'LONG' : 'SHORT'}`;
+    body = `Cerró ${isLong ? 'bajo el mínimo' : 'sobre el máximo'} de ${nOut} ${tf} (cierre ${fmt(ev.price, d)}). Cerrá la posición ahora. Resultado del sistema: ${ev.trade.r > 0 ? '+' : ''}${fmt(ev.trade.r, 2)} R.`;
+  } else {
+    title = `⛔ ${cfg.name} (${cfg.label}): stop tocado`;
+    body = `El precio tocó el stop (${fmt(ev.price, d)}) del ${isLong ? 'LONG' : 'SHORT'}. Si no se cerró solo en MT5, cerrala. Resultado del sistema: ${fmt(ev.trade.r, 2)} R. Sin posición hasta una nueva ruptura de ${nIn}.`;
+  }
+  console.log(`[push] canal cripto ${sym} ${ev.type} ${ev.side}`);
+  sendPushToAll({ title, body, symbol: sym }).catch(err => console.error('Error enviando push de canal cripto:', err.message));
+}
+async function runCryptoChannels() {
+  if (!CryptoChannels || cryptoChannelsRunning || process.env.CRYPTO_CHANNELS_DISABLED) return;
+  if (!state.apiKeys || !state.apiKeys.twelveData) return;
+  cryptoChannelsRunning = true;
+  try {
+    const cs = state.cryptoChannels;
+    let dirty = false;
+    for (const sym of CRYPTO_CHANNEL_SYMBOLS) {
+      const cfg = CryptoChannels.SYSTEMS[sym];
+      const st = cs.symbols[sym] = cs.symbols[sym] || {};
+      const tfMs = cfg.hours * 3600000;
+      const now = Date.now();
+      // La proxima vela cerrada es la que abre en lastBarTime + tfMs y cierra en lastBarTime + 2 x tfMs (+15 s de margen para que el proveedor la publique).
+      const newBarDue = st.lastBarTime == null || now >= st.lastBarTime + 2 * tfMs + 15000;
+      const hasPos = !!st.pos;
+      if (!newBarDue && !hasPos) continue;
+      const minGap = hasPos && !newBarDue ? 4 * 60 * 1000 : 45 * 1000; // con posicion abierta: control de stop cada 4 min
+      if (st.lastFetchAt && now - st.lastFetchAt < minGap) continue;
+      if (isProviderInCooldown('twelveData')) { st.status = 'Twelve Data en cooldown, se reintenta'; continue; }
+      st.lastFetchAt = now;
+      try {
+        const hourly = await BacktestEngine.fetchCandlesPaged(sym, '1h', 500, 1);
+        if (!hourly || hourly.length < 100) throw new Error('pocas velas recibidas (' + (hourly ? hourly.length : 0) + ')');
+        if (Date.now() - hourly[hourly.length - 1].time > 3 * 3600000) throw new Error('las velas de 1h no estan al dia');
+        const res = CryptoChannels.processSymbol(sym, st, hourly, Date.now(), {
+          // Misma proteccion de v4.8.41: una VENTA se descarta si la tendencia diaria (solo compras) tiene ese activo comprado.
+          allowSide: side => !(side === 'short' && trendOpenForSymbol(sym))
+        });
+        res.trades.forEach(t => cs.closed.push(t));
+        if (cs.closed.length > CryptoChannels.MAX_TRADES_KEPT) cs.closed.splice(0, cs.closed.length - CryptoChannels.MAX_TRADES_KEPT);
+        for (const ev of res.events) {
+          if (ev.type === 'ENTRADA') {
+            // cupo unico: BTC + ETH + tendencia diaria comparten el 0,5% (si la posicion ya se cerro en esta misma pasada, se suma aparte)
+            ev.riskPct = +(CRYPTO_CHANNEL_RISK_CUPO_PCT / Math.max(1, cryptoOpenCount(st.pos ? 0 : 1))).toFixed(2);
+            if (st.pos) st.pos.riskPct = ev.riskPct;
+          }
+          if (ev.type === 'DESCARTADA') { console.log(`[crypto-channels] ${sym}: entrada descartada (${ev.reason})`); continue; }
+          if (ev.fresh) { try { notifyCryptoChannelEvent(sym, ev, st); } catch (err) { console.warn('[crypto-channels] aviso fallo:', err.message); } }
+        }
+        st.lastCheckAt = Date.now();
+        dirty = true;
+      } catch (e) {
+        st.status = 'error: ' + e.message;
+        console.warn(`[crypto-channels] ${sym}:`, e.message);
+      }
+      await sleep(1500);
+    }
+    if (dirty) saveCryptoChannels();
+  } finally {
+    cryptoChannelsRunning = false;
+  }
+}
+// Vista para /api/state y el panel: por activo, el sistema, la posicion abierta, los niveles de la proxima vela, el estado de salud y los resultados reales.
+function getCryptoChannelsView() {
+  const cs = state.cryptoChannels;
+  if (!CryptoChannels || !cs) return null;
+  const now = Date.now();
+  const symbols = {};
+  let problem = null;
+  CRYPTO_CHANNEL_SYMBOLS.forEach(sym => {
+    const cfg = CryptoChannels.SYSTEMS[sym];
+    const st = cs.symbols[sym] || {};
+    const tfMs = cfg.hours * 3600000;
+    const closedTrades = cs.closed.filter(t => t.symbol === sym);
+    // atraso: cuanto paso desde que DEBERIA estar procesada la ultima vela cerrada
+    const lagMin = st.lastBarTime != null ? Math.round((now - (st.lastBarTime + 2 * tfMs)) / 60000) : null;
+    const disabled = !!process.env.CRYPTO_CHANNELS_DISABLED;
+    const healthy = !disabled && st.lastBarTime != null && lagMin <= 20 && !(st.status || '').startsWith('error');
+    if (!disabled && !healthy && !problem) problem = st.lastBarTime == null ? `${sym}: todavía sin datos (${st.status || 'iniciando'})` : `${sym}: atrasado ${lagMin} min (${st.status || 'sin estado'})`;
+    symbols[sym] = {
+      name: cfg.name, system: cfg.label, tfHours: cfg.hours, nIn: cfg.nIn, nOut: cfg.nOut, stopAtr: cfg.stopAtr, spread: cfg.spread, decimals: cfg.decimals,
+      pos: st.pos || null, levels: st.levels || null, lastPrice: st.lastPrice != null ? st.lastPrice : null, lastPriceAt: st.lastPriceAt || null,
+      lastBarTime: st.lastBarTime != null ? st.lastBarTime : null, lastCheckAt: st.lastCheckAt || null, status: disabled ? 'apagado por CRYPTO_CHANNELS_DISABLED' : (st.status || 'pendiente'),
+      lagMin, healthy, stats: CryptoChannels.summarize(closedTrades), recent: closedTrades.slice(-5).reverse(), reviewAt: 60
+    };
+  });
+  return { version: 1, updatedAt: now, problem, symbols };
+}
+
 function startAutoRefreshLoop() {
   if (autoRefreshTimer) return;
   autoRefreshTick();
+  // v4.8.43: canales de ruptura BTC/ETH. Primer intento a los 90 s del arranque y revision cada minuto (solo pide datos cuando cerro una vela nueva o hay una posicion abierta).
+  if (CryptoChannels && !process.env.CRYPTO_CHANNELS_DISABLED) {
+    const goC = () => runCryptoChannels().catch(e => console.warn('[crypto-channels] error:', e.message));
+    setTimeout(goC, 90 * 1000);
+    setInterval(goC, 60 * 1000);
+  }
   // v4.8.33: el backtest arranca a los 4 min (despues del primer ciclo en vivo) y se revisa cada 6 h.
   if (BacktestReport && !process.env.BACKTEST_REPORT_DISABLED) {
     const go = force => runBacktestReport(force).catch(e => console.warn('[backtest-report] error:', e.message));
@@ -4863,5 +5011,6 @@ module.exports = {
   getMarketStatus,
   runBacktestReport, // v4.8.33: para pruebas y para dispararlo desde afuera si hace falta
   runTrendBacktest, // v4.8.36
-  runTrendBoard // v4.8.37
+  runTrendBoard, // v4.8.37
+  getCryptoChannelsView // v4.8.43
 };
