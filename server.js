@@ -18,7 +18,7 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
   // startAutoRefreshLoop reemplaza al cron fijo de 5 min: corre solo, y decide internamente
   // cada cuánto refrescar (15 min normal, 1 min dentro de la ventana Kill Zone NY 10:30-13:30 ARG).
   // (20/9) Retirado el loop de chequeo rápido de precio (era solo para BTC/ETH).
-  const { state, ASSETS, CONFIG, refreshAllData, BacktestEngine, startAutoRefreshLoop, stopAutoRefreshLoop, getMarketStatus, getDiagnostics } = require('./engine.js');
+  const { state, ASSETS, CONFIG, refreshAllData, BacktestEngine, startAutoRefreshLoop, stopAutoRefreshLoop, getMarketStatus, getDiagnostics, getCryptoChannelsView } = require('./engine.js');
 
   // Se registra ACÁ (no en localStorage.js, que se carga antes y no conoce a engine.js)
   // para que, apenas llegue SIGTERM (redeploy en Render), el motor deje de arrancar
@@ -107,6 +107,9 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
       // NUEVO (20/9, Etapa 0 de la auditoría, solo lectura): antigüedad de la última vela (¿en formación?),
       // spread realmente usado por la compuerta de costo y cupo diario de proveedores. Ver engine.js v4.8.1.
       diagnostics: getDiagnostics(),
+      // NUEVO (1/12, engine v4.8.43): canales de ruptura de BTCUSD (1h 55/20) y ETHUSD (4h 20/10), compra y venta: posicion abierta,
+      // niveles de la proxima vela, estado de salud (lagMin, healthy), resultados reales (stats, recent) y la regla de revision a las 60 operaciones.
+      cryptoChannels: getCryptoChannelsView(),
       // Combinaciones/activos en modo sombra (señales sin push hasta juntar muestra LIVE).
       shadowMode: CONFIG.SHADOW_MODE,
       strictMode: state.strictMode,
@@ -177,6 +180,7 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
         backtestApp: appBt,
         resultadosReales: live,
         bloqueosExposicion: d.usdCap || {},
+        canalesCripto: (() => { const c = getCryptoChannelsView(); return c ? { problema: c.problem, activos: Object.fromEntries(Object.entries(c.symbols).map(([sym, x]) => [sym, { sistema: x.system, posicion: x.pos ? (x.pos.side === 1 ? 'long' : 'short') : null, entrada: x.pos ? x.pos.entry : null, stop: x.pos ? x.pos.stop : null, sano: x.healthy, atrasoMin: x.lagMin, estado: x.status, ops: x.stats.n, ganadas: x.stats.wins, totalR: x.stats.totalR, promedioR: x.stats.avgR }])) } : null; })(),
         escalaUS500: { multiplicador: us500.priceMultiplier || null, cierreTablero: tbUs ? tbUs.cierre : null, fechaTablero: tbUs ? tbUs.fecha : null, nota: 'cierreTablero / multiplicador = cierre de SPY; comparar el cierre de tablero con el cierre publicado del S&P 500 (diferencia aceptable menos de 0,3%)' },
         suscriptores: getCount()
       });
