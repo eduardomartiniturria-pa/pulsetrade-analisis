@@ -60,6 +60,8 @@
   .signal-pair{font-size:1.1rem;color:#64748b;font-weight:500}
   .signal-reason{font-size:0.85rem;color:#94a3b8;margin-bottom:16px;line-height:1.4}
   .levels-row{display:flex;gap:8px;margin-bottom:8px}
+  .levels-row.wide{flex-wrap:wrap}
+  .levels-row.wide .level-box{flex:1 1 40%;min-width:0}
   .level-box{flex:1;padding:14px 10px;border-radius:14px;text-align:left;background:#0d1321;border:1px solid}
   .level-box.entry{border-color:rgba(59,130,246,0.25)}
   .level-box.sl{border-color:rgba(239,68,68,0.25)}
@@ -120,6 +122,13 @@
   .trend-fast{margin-top:10px;padding-top:8px;border-top:1px dashed #2d3a4f}
   .trend-fast-title{font-size:0.78rem;font-weight:700;color:#38bdf8;margin-bottom:2px}
   .trend-note{font-size:0.7rem;color:#64748b;margin:10px 16px 0;line-height:1.5}
+  /* (1/12) Canales de ruptura de BTC y ETH: resultados reales debajo de la tarjeta */
+  .chan-results{background:#1a2332;border:1px solid #2d3a4f;border-radius:16px;margin:0 16px 16px;padding:12px 14px}
+  .chan-results-title{font-size:0.72rem;color:#64748b;text-transform:uppercase;letter-spacing:1px;font-weight:700;margin-bottom:6px}
+  .chan-results-head{font-size:0.85rem;font-weight:700;color:#e2e8f0;margin-bottom:6px}
+  .chan-trade{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-top:1px solid #1e293b;font-size:0.78rem;color:#94a3b8}
+  .chan-trade span:last-child{font-weight:700;font-family:'SF Mono',monospace}
+  .chan-note{font-size:0.7rem;color:#64748b;margin-top:8px;line-height:1.4}
   .profit-box{background:#1a2332;border:1px solid #2d3a4f;border-radius:14px;padding:6px 14px;margin:0 16px 8px}
   .profit-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid #1e293b;font-size:0.75rem}
   .profit-row:first-child{border-top:none}
@@ -151,11 +160,14 @@
 <div class="last-updated" id="status">Cargando...</div>
 
 <script>
-// (27/11) Los 4 activos de la app: XAUUSD y US500 con tendencia diaria + señales en vivo; BTCUSD y ETHUSD solo con
-// tendencia diaria (no están en el ciclo de 15 min). EURUSD y GBPUSD están pausados y ya no ocupan la pantalla principal.
+// (27/11) Los 4 activos de la app: XAUUSD y US500 con tendencia diaria + señales en vivo; BTCUSD y ETHUSD con tendencia diaria
+// + canal de ruptura en vivo (desde 1/12; no están en el ciclo de 15 min, los calcula crypto-channels.js). EURUSD y GBPUSD están pausados y ya no ocupan la pantalla principal.
 // (29/11) Se quitó de la vista el historial por Día/Semana/Mes; los endpoints /api/history/* del servidor siguen intactos.
 const ASSET_ORDER = ['XAUUSD','US500','BTCUSD','ETHUSD'];
 const LIVE_ASSETS = ['XAUUSD','US500'];
+// (1/12) BTC y ETH vuelven a dar señales en vivo con aviso al celular: canal de ruptura (BTC 1h 55/20, ETH 4h 20/10), compra y venta.
+// Lo calcula el servidor (crypto-channels.js) y llega en /api/state -> cryptoChannels.
+const CHANNEL_ASSETS = ['BTCUSD','ETHUSD'];
 let lastState = null;
 
 function fmt(n, d) { return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toFixed(d); }
@@ -269,6 +281,10 @@ function renderPriceCard(symbol) {
   if (p) return priceCardHtml(`${p.name} · Fuente: ${p.source}`, fmt(p.last, p.decimals), p.change, '');
   const c = cryptoLive[symbol];
   if (c && Date.now() - c.at < 10 * 60000) return priceCardHtml(`${CRYPTO_IDS[symbol].name} · Fuente: ${c.source} (en vivo)`, fmtN(c.last, 2), c.change, '');
+  const cch = lastState.cryptoChannels && lastState.cryptoChannels.symbols && lastState.cryptoChannels.symbols[symbol];
+  if (cch && cch.lastPrice != null && cch.lastPriceAt && Date.now() - cch.lastPriceAt < 3 * 3600000) {
+    return priceCardHtml(`${CRYPTO_IDS[symbol].name} · Fuente: Twelve Data (${fmtTime(cch.lastPriceAt)})`, fmtN(cch.lastPrice, 2), null, '');
+  }
   const tb = lastState.diagnostics && lastState.diagnostics.trendBoard;
   const b = tb && tb.symbols && tb.symbols[symbol];
   const ms = lastState.marketStatus && lastState.marketStatus[symbol];
@@ -340,7 +356,7 @@ function trendSignalCard(symbol, e, board, sys) {
     <div class="signal-badges-row"><span class="badge-smc">Vela del ${e.fecha || '--'}</span>${cupo}</div>
     <div class="signal-action-row"><span class="signal-action ${cls}">${accion}</span><span class="signal-pair">${symbol}</span></div>
     <div class="signal-reason">${razon}</div>
-    <div class="levels-row">
+    <div class="levels-row wide">
       <div class="level-box entry"><div class="level-label">${pos ? 'Entrada' : 'Entrada ≈'}</div><div class="level-value entry">${fmtN(entrada, 2)}</div></div>
       <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(stop, 2)}</div>${e.stopDistanciaPct !== null && e.stopDistanciaPct !== undefined && !pos ? `<div class="level-diff">${fmtN(e.stopDistanciaPct, 1)}% del precio</div>` : ''}</div>
       <div class="level-box entry"><div class="level-label">Salida si cierra bajo</div><div class="level-value entry">${fmtN(e.salidaSiCierraBajo, 2)}</div></div>
@@ -358,10 +374,11 @@ function renderTrendCards(symbol) {
   const tb = lastState && lastState.diagnostics && lastState.diagnostics.trendBoard;
   const board = tb && tb.symbols;
   const b = board && board[symbol];
-  if (!b) return live ? '' : trendWaitingCard();
+  const noWait = live || CHANNEL_ASSETS.indexOf(symbol) >= 0; // BTC/ETH ya tienen su tarjeta de canal: no hace falta la de "sin señales"
+  if (!b) return noWait ? '' : trendWaitingCard();
   let h = trendSignalCard(symbol, b, board, '55/20');
   if (TREND_FOCUS.indexOf(symbol) >= 0 && b.rapido20_10) h += trendSignalCard(symbol, b.rapido20_10, board, '20/10');
-  return h || (live ? '' : trendWaitingCard());
+  return h || (noWait ? '' : trendWaitingCard());
 }
 
 // Todas las estrategias vivas tienen su tarjeta. (19/8: SMC se eliminó del motor; las tarjetas son todas
@@ -497,13 +514,71 @@ function renderAllStrategyCards(symbol) {
 
 // v4.9 (27/8): renderAutoTune() retirada de la UI a pedido de Soy; la lógica de auto-tune del backend no se tocó.
 
-// Un bloque por activo: título, precio, tendencia diaria y, en los activos del ciclo en vivo, las señales de 15 min.
+// ---------------------------------------------------------
+// (1/12) CANAL DE RUPTURA DE BTC Y ETH (compra y venta). Lee state.cryptoChannels (lo calcula crypto-channels.js en el servidor).
+// Siempre muestra la tarjeta: con posición abierta (LONG/SHORT con entrada, stop y salida) o sin posición (qué nivel tiene que romper el precio).
+// ---------------------------------------------------------
+function fmtShort(ts) { return new Date(ts).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+function channelResultsHtml(c) {
+  const s = c.stats || { n: 0 };
+  const head = s.n
+    ? `${s.n} ${s.n === 1 ? 'operación' : 'operaciones'} · ${s.wins}G/${s.losses}P · <span class="${s.totalR >= 0 ? 'positive' : 'negative'}">${s.totalR > 0 ? '+' : ''}${fmtN(s.totalR, 2)}R</span> · promedio ${fmtN(s.avgR, 2)}R`
+    : 'Todavía no hay operaciones cerradas.';
+  const rows = (c.recent || []).map(t => `<div class="chan-trade"><span>${t.side === 'long' ? 'LONG' : 'SHORT'} · cerró ${fmtShort(t.exitTime)} · ${t.reason === 'stop' ? 'por stop' : 'por canal'}</span><span class="${t.r >= 0 ? 'positive' : 'negative'}">${t.r > 0 ? '+' : ''}${fmtN(t.r, 2)}R</span></div>`).join('');
+  return `<div class="chan-results">
+    <div class="chan-results-title">Resultados reales de este sistema</div>
+    <div class="chan-results-head">${head}</div>${rows}
+    <div class="chan-note">Gana 1 de cada 4 operaciones, pero las ganadoras son grandes. Revisión a las ${c.reviewAt} operaciones: promedio de 0R o menos, se apaga; más de +0,1R, se queda.</div>
+  </div>`;
+}
+function renderChannelCard(symbol) {
+  const cc = lastState.cryptoChannels;
+  const c = cc && cc.symbols && cc.symbols[symbol];
+  if (!c) return trendWaitingCard();
+  const d = c.decimals;
+  const lc = cryptoLive[symbol];
+  const price = (lc && Date.now() - lc.at < 10 * 60000) ? lc.last : c.lastPrice;
+  const vela = c.tfHours === 1 ? 'vela de 1 hora' : 'vela de 4 horas';
+  const warn = c.healthy ? '' : `<span class="badge-smc">⚠️ ${c.lastBarTime == null ? 'iniciando: ' + c.status : 'sin actualizar hace ' + c.lagMin + ' min'}</span>`;
+  const lv = c.levels;
+  if (c.pos) {
+    const p = c.pos, isLong = p.side === 1, cls = isLong ? 'long' : 'short';
+    const exitLvl = lv ? (isLong ? lv.exitLongBelow : lv.exitShortAbove) : null;
+    const rNow = (price != null && p.risk) ? p.side * (price - p.entry) / p.risk : null;
+    const riesgo = p.riskPct != null ? `Riesgo ${String(p.riskPct).replace('.', ',')}% de la cuenta (cupo cripto compartido; tope total 2%)` : 'Riesgo según el cupo cripto';
+    return `<div class="signal-card ${cls}">
+      <div class="signal-title">⚡ ${c.system}</div>
+      <div class="signal-badges-row"><span class="badge-smc">Desde ${fmtShort(p.entryTime)}</span><span class="badge-smc">Compra y venta</span>${warn}</div>
+      <div class="signal-action-row"><span class="signal-action ${cls}">${isLong ? 'LONG' : 'SHORT'}</span><span class="signal-pair">${c.name}</span></div>
+      <div class="signal-reason">Posición abierta. Se cierra si una ${vela} cierra ${isLong ? 'bajo' : 'sobre'} el nivel de salida, o si el precio toca el stop.</div>
+      <div class="levels-row wide">
+        <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmtN(p.entry, d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(p.stop, d)}</div><div class="level-diff">${fmtN(p.risk, d)} de distancia (2 ATR)</div></div>
+        <div class="level-box entry"><div class="level-label">Salida si cierra ${isLong ? 'bajo' : 'sobre'}</div><div class="level-value entry">${exitLvl != null ? fmtN(exitLvl, d) : '--'}</div></div>
+      </div>
+      ${price != null ? `<div class="price-live-row"><span class="price-live-label">Precio actual</span><span><span class="price-live-value">${fmtN(price, d)}</span>${rNow != null ? `<span class="price-move ${rNow >= 0 ? 'favorable' : 'against'}">${rNow >= 0 ? '▲' : '▼'} ${rNow > 0 ? '+' : ''}${fmtN(rNow, 2)}R</span>` : ''}</span></div>` : ''}
+      <div class="signal-footer"><span>${riesgo}</span></div>
+    </div>${channelResultsHtml(c)}`;
+  }
+  const pctTo = (lvl) => (price != null && lvl) ? ` (a ${fmtN(Math.abs(lvl - price) / price * 100, 1)}% del precio)` : '';
+  const reason = lv
+    ? `Entra <b>COMPRA</b> si una ${vela} cierra sobre <b>${fmtN(lv.entryLongAbove, d)}</b>${pctTo(lv.entryLongAbove)}, y <b>VENTA</b> si cierra bajo <b>${fmtN(lv.entryShortBelow, d)}</b>${pctTo(lv.entryShortBelow)}. Stop a 2 ATR. El motor revisa cada vela cerrada y te avisa al celular.`
+    : `Calculando los niveles del canal… (${c.status})`;
+  return `<div class="signal-card no-signal">
+    <div class="signal-title">⏸️ ${c.system} · Sin posición</div>
+    ${warn ? `<div class="signal-badges-row">${warn}</div>` : ''}
+    <div class="signal-reason">${reason}</div>
+  </div>${channelResultsHtml(c)}`;
+}
+
+// Un bloque por activo: título, precio, canal de ruptura (BTC/ETH), tendencia diaria y, en los activos del ciclo en vivo, las señales de 15 min.
 function renderAssetBlock(symbol) {
   const live = LIVE_ASSETS.indexOf(symbol) >= 0;
   const trend = renderTrendCards(symbol);
   return `<div class="asset-block" id="block-${symbol}">
     <div class="asset-block-header"><span class="asset-block-title">${symbol}</span></div>
     ${renderPriceCard(symbol)}
+    ${CHANNEL_ASSETS.indexOf(symbol) >= 0 ? renderChannelCard(symbol) : ''}
     ${trend}
     ${live ? renderAllStrategyCards(symbol) : ''}
   </div>
@@ -558,7 +633,8 @@ async function refresh() {
     // El motor corre cada 15 min: si el último dato tiene más de 20 min, algo se trabó.
     const ageMin = (Date.now() - lastState.updatedAt) / 60000;
     if (ageMin > 20) setHealth('warn', `⚠️ El motor no se actualiza desde las ${fmtTime(lastState.updatedAt)} (hace ${Math.round(ageMin)} min)`);
-    else setHealth('ok', `✅ Motor funcionando · último análisis ${fmtTime(lastState.updatedAt)}`);
+    else if (lastState.cryptoChannels && lastState.cryptoChannels.problem) setHealth('warn', `⚠️ Canales BTC/ETH: ${lastState.cryptoChannels.problem}`);
+    else setHealth('ok', `✅ Motor funcionando · último análisis ${fmtTime(lastState.updatedAt)}${lastState.cryptoChannels ? ' · canales BTC/ETH al día' : ''}`);
     document.getElementById('status').textContent = `Actualizado ${fmtTime(lastState.updatedAt)} · ${lastState.subscriberCount} dispositivo(s) recibiendo notificaciones`;
   } catch (e) {
     document.getElementById('status').textContent = 'No se pudo conectar con el servidor.';
