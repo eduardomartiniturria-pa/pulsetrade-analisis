@@ -1,6 +1,13 @@
 // ============================================================
-// PULSE TRADE v4.8.43 - MOTOR DE SEÑALES PROFESIONAL
+// PULSE TRADE v4.8.44 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.44 (2/12): REEMPLAZO DE LAS INTRADIA APAGADAS: PULLBACK DIARIO COMPRANDO EN US500 Y XAUUSD, CON AVISO AL CELULAR (modulo nuevo pullback-daily.js). NO toca estrategias intradia, SL/TP, umbrales, historial ni los canales cripto.
+//  Motivo: kill_zone_ny salio de US500 (-0,32R en 19 operaciones) y session_breakout_vwap de XAUUSD (-0,10R en 66), y quedaban sin reemplazo. Se probaron candidatos con datos propios y publicos antes de escribir codigo (velas diarias, costo 0,03% por operacion, stop 2 ATR, sin mirar el futuro): S&P 500 1999-2018: comprar tras un cierre debil (IBS < 0,2 o RSI(2) < 10) sobre la media de 200 dias dio +0,07R, +0,07R y +0,10R por operacion en los tres tramos (416 operaciones, ~21 por año, PF 1,38/1,38/1,51). Oro 2004-2025: RSI(2) < 10 sobre la media de 200 dias dio +0,18R, -0,03R y +0,06R (142 operaciones, ~6,5 por año): mas debil y dependiente del regimen. En oro el IBS no funciona y las ventas pierden: no se usan. Se descartaron IBS en oro, ventas en tendencia bajista y los patrones por hora del dia (inestables entre tramos).
+//  1) pullback-daily.js: señal al cierre de la vela diaria, entrada a la apertura siguiente, stop 2 ATR(14), salida US500 con IBS > 0,8 y oro sobre la media de 5 dias, maximo 10 velas, compuerta de costo (spread <= 25% del stop). Mismo codigo que el backtest: reproducido barra por barra da 410 operaciones y +0,078R en US500 y 142 y +0,094R en oro.
+//  2) runPullbackDaily(): cada 10 min revisa si cerro una vela diaria nueva (1 pedido de 450 velas diarias por activo, como maximo cada 3 h; normalmente 1 por dia a las ~00:20 UTC). Avisa por push ENTRADA, SALIDA y STOP (una sola vez por evento, con memoria entre reinicios). Estado propio: pt_pullback_daily_v1.
+//  3) Riesgo: 0,5% de la cuenta por operacion, recortado para no pasar el tope de riesgo abierto total (TREND_RISK_CAP_PCT = 2%: tendencia + canales cripto + pullback); si no cabe al menos 0,1% la entrada se descarta y se anota.
+//  4) /api/state -> pullbackDaily y /api/diag -> pullbackDiario; tarjeta en el panel solo cuando hay una señal lista para operar o una posicion abierta. Interruptor de emergencia: variable de Render PULLBACK_DAILY_DISABLED=1.
+//  5) Revision a las 60 operaciones reales por activo: promedio <= 0R se apaga; > +0,1R se queda (misma regla que el resto de la app). Ningun dato garantiza rentabilidad futura: el edge es chico y son compras en activos que subieron mucho.
 // Cambios v4.8.43 (1/12): BTCUSD Y ETHUSD VUELVEN A DAR SEÑALES EN VIVO CON AVISO AL CELULAR (modulo nuevo crypto-channels.js). NO toca estrategias, SL/TP, umbrales, historial ni el ciclo de oro/US500.
 //  Motivo: el backtest externo (velas Binance ene-2025 a nov-2026, spread descontado) mostro que las 4 estrategias de la app pierden en cripto (BTC: Kill Zone +0,09R, London -0,11R, Session Breakout -0,07R, Supply&Demand -0,58R; ETH todas negativas). Lo que si funciono, en las dos mitades del periodo y con el doble de spread, son canales de ruptura comprando y vendiendo.
 //  1) BTCUSD: canal de 1 hora 55/20 (compra si una vela de 1h cierra sobre el maximo de 55 velas, vende si cierra bajo el minimo; sale si cierra al otro lado del canal de 20; stop 2 ATR). Backtest: 269 operaciones, +0,12R por operacion, peor racha 15 perdidas.
@@ -568,13 +575,15 @@
 const { sendPushToAll } = require('./subscriptions');
 const CustomStrategies = require('./custom-strategies');
 const ExitAssist = require('./exit-assist'); // v4.8.26: solo medicion y aviso de agotamiento
-const ENGINE_VERSION = '4.8.43'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
+const ENGINE_VERSION = '4.8.44'; // v4.8.40: unica fuente de la version (diagnostics, backtest de la app, backtest de tendencia y tablero)
 // v4.8.33 (6/11): backtest en R. Si el archivo falta o no carga, el motor sigue sin backtest (no se cae).
 let BacktestReport = null;
 try { BacktestReport = require('./backtest-report'); } catch (e) { console.warn('[backtest-report] no se pudo cargar:', e.message); }
 // v4.8.43: canales de ruptura en BTCUSD/ETHUSD (compra y venta). Si el archivo falta o no carga, el motor sigue sin ellos (no se cae).
 let CryptoChannels = null;
 try { CryptoChannels = require('./crypto-channels'); } catch (e) { console.warn('[crypto-channels] no se pudo cargar:', e.message); }
+let PullbackDaily = null; // v4.8.44
+try { PullbackDaily = require('./pullback-daily'); } catch (e) { console.warn('[pullback-daily] no se pudo cargar:', e.message); }
 // v4.8.36: backtest de tendencia en velas diarias (solo medicion).
 let TrendBacktest = null;
 try { TrendBacktest = require('./trend-backtest'); } catch (e) { console.warn('[trend-backtest] no se pudo cargar:', e.message); }
@@ -1157,6 +1166,7 @@ let state = {
   trendAlertsSent: (() => { try { return JSON.parse(localStorage.getItem('pt_trend_alerts_v1') || '{}') || {}; } catch (e) { return {}; } })(),
   // v4.8.43: canales de ruptura BTCUSD/ETHUSD. symbols[sym] = estado del sistema (posicion abierta, niveles, ultima vela procesada); closed = operaciones cerradas; alertsSent = avisos ya enviados.
   cryptoChannels: (() => { try { const v = JSON.parse(localStorage.getItem('pt_crypto_channels_v1') || 'null'); if (v && typeof v === 'object') return { version: 1, symbols: v.symbols || {}, closed: v.closed || [], alertsSent: v.alertsSent || {} }; } catch (e) {} return { version: 1, symbols: {}, closed: [], alertsSent: {} }; })(),
+  pullbackDaily: (() => { try { const v = JSON.parse(localStorage.getItem('pt_pullback_daily_v1') || 'null'); if (v && typeof v === 'object') return { version: 1, symbols: v.symbols || {}, closed: v.closed || [], alertsSent: v.alertsSent || {} }; } catch (e) {} return { version: 1, symbols: {}, closed: [], alertsSent: {} }; })(), // v4.8.44
   soundEnabled: localStorage.getItem('pt_sound_enabled') !== 'false',
   persistKeys: localStorage.getItem('pt_persist_keys') === 'true',
   strictMode: localStorage.getItem('pt_strict_mode') === 'true',
@@ -4697,6 +4707,143 @@ function getCryptoChannelsView() {
   return { version: 1, updatedAt: now, problem, symbols };
 }
 
+// ---------------------------------------------------------
+// v4.8.44: PULLBACK DIARIO COMPRANDO EN US500 / XAUUSD (ver pullback-daily.js y el changelog 4.8.44).
+// Corre aparte del ciclo de 15 min: pide velas diarias a Twelve Data solo cuando cerro una vela nueva (normalmente 1 pedido por activo y por dia).
+// ---------------------------------------------------------
+const PULLBACK_SYMBOLS = ['US500', 'XAUUSD'];
+let pullbackRunning = false;
+function savePullbackDaily() {
+  try { localStorage.setItem('pt_pullback_daily_v1', JSON.stringify(state.pullbackDaily)); } catch (e) { console.warn('[pullback-daily] no se pudo guardar:', e.message); }
+}
+// Riesgo abierto (% de la cuenta) de los pullback (posicion abierta o entrada pendiente), sin contar `exceptSym`.
+function pullbackOpenRiskPct(exceptSym) {
+  const ps = state.pullbackDaily;
+  let total = 0;
+  PULLBACK_SYMBOLS.forEach(sym => {
+    if (sym === exceptSym) return;
+    const st = ps.symbols[sym];
+    if (!st) return;
+    if (st.pos) total += st.pos.riskPct != null ? st.pos.riskPct : 0;
+    else if (st.pending) total += st.pending.riskPct != null ? st.pending.riskPct : 0;
+  });
+  return total;
+}
+// Riesgo de las posiciones de los canales cripto abiertas cuyo activo NO tiene la tendencia diaria abierta (ese cupo ya esta contado en trendOpenRiskPct()).
+function cryptoChannelsOpenRiskPct() {
+  const cs = state.cryptoChannels;
+  let total = 0;
+  if (!cs || !cs.symbols) return 0;
+  Object.keys(cs.symbols).forEach(sym => {
+    const st = cs.symbols[sym];
+    if (st && st.pos && !trendOpenForSymbol(sym)) total += st.pos.riskPct != null ? st.pos.riskPct : 0;
+  });
+  return total;
+}
+function pullbackRiskHeadroomPct(sym) {
+  return TREND_RISK_CAP_PCT - (trendOpenRiskPct() + cryptoChannelsOpenRiskPct() + pullbackOpenRiskPct(sym));
+}
+function notifyPullbackEvent(sym, ev) {
+  const ps = state.pullbackDaily;
+  const cfg = PullbackDaily.SYSTEMS[sym];
+  const key = `${sym}:${ev.type}:${ev.barTime}`;
+  if (ps.alertsSent[key]) return;
+  ps.alertsSent[key] = Date.now();
+  const ks = Object.keys(ps.alertsSent);
+  if (ks.length > 200) ks.sort((a, b) => ps.alertsSent[a] - ps.alertsSent[b]).slice(0, ks.length - 200).forEach(k => delete ps.alertsSent[k]);
+  const d = cfg.decimals;
+  const n1 = v => String(+Number(v).toFixed(1)).replace('.', ',');
+  const n2 = v => String(+Number(v).toFixed(2)).replace('.', ',');
+  const exitDesc = cfg.exitKind === 'ibs' ? 'cuando un día cierre en el tercio alto de su rango (IBS mayor a 0,8)' : 'cuando un día cierre sobre su media de 5 días';
+  let title, body;
+  if (ev.type === 'ENTRADA') {
+    const why = ev.by === 'ibs'
+      ? `Cerró débil (IBS ${n2(ev.ibs)}: terminó en el tramo más bajo de su rango del día)`
+      : `RSI(2) en ${n1(ev.rsi2)} (sobrevendido a corto plazo)`;
+    title = `🟢 ${cfg.name} (${cfg.label}): COMPRAR`;
+    body = `${why}, con el precio sobre su media de 200 días (${fmt(ev.sma, d)}). Comprá ${cfg.entryText}. ` +
+      `Stop: ${fmt(ev.risk, d)} de distancia bajo tu precio de entrada (2 ATR; si entrás en ${fmt(ev.price, d)}, stop ${fmt(ev.stop, d)}). Salida: ${exitDesc}, o a los 10 días. ` +
+      `Arriesgá como máximo ${n2(ev.riskPct).replace(/,00$/, '')}% de la cuenta (tope de riesgo abierto total ${TREND_RISK_CAP_PCT}%). Operación corta (1 a 5 días): gana la mayoría pero chicas, y la perdedora es el stop entero. Respetá el stop.`;
+  } else if (ev.type === 'SALIDA') {
+    const reasonTxt = ev.reason === 'ibs' ? `El día cerró en la parte alta de su rango (IBS ${n2(ev.ibs)})`
+      : (ev.reason === 'sma5' ? `El día cerró sobre su media de 5 días (${fmt(ev.sma5, d)})` : `Pasaron ${ev.bars} días sin salida`);
+    title = `↩️ ${cfg.name} (${cfg.label}): salir del LONG`;
+    body = `${reasonTxt}. Cerrá la posición ${cfg.exitText}.`;
+  } else {
+    title = `⛔ ${cfg.name} (${cfg.label}): stop tocado`;
+    body = `El mínimo del día tocó el stop (${fmt(ev.price, d)}). Si no se cerró solo en MT5, cerrala. Resultado del sistema: ${fmt(ev.trade.r, 2)} R. Sin posición hasta una nueva señal.`;
+  }
+  console.log(`[push] pullback diario ${sym} ${ev.type}`);
+  sendPushToAll({ title, body, symbol: sym }).catch(err => console.error('Error enviando push de pullback diario:', err.message));
+}
+async function runPullbackDaily() {
+  if (!PullbackDaily || pullbackRunning || process.env.PULLBACK_DAILY_DISABLED) return;
+  if (!state.apiKeys || !state.apiKeys.twelveData) return;
+  pullbackRunning = true;
+  try {
+    const ps = state.pullbackDaily;
+    let dirty = false;
+    for (const sym of PULLBACK_SYMBOLS) {
+      const st = ps.symbols[sym] = ps.symbols[sym] || {};
+      const now = Date.now();
+      // La proxima vela diaria cerrada es la que cierra en lastBarTime + 2 dias (+20 min de margen para que el proveedor la publique). Como maximo 1 pedido cada 3 h.
+      const newBarDue = st.lastBarTime == null || now >= st.lastBarTime + 2 * 86400000 + 20 * 60000;
+      if (!newBarDue) continue;
+      if (st.lastFetchAt && now - st.lastFetchAt < 3 * 3600000) continue;
+      if (isProviderInCooldown('twelveData')) { st.status = 'Twelve Data en cooldown, se reintenta'; continue; }
+      st.lastFetchAt = now;
+      try {
+        const daily = await BacktestEngine.fetchCandlesPaged(sym, '1d', 450, 1);
+        if (!daily || daily.length < 250) throw new Error('pocas velas diarias recibidas (' + (daily ? daily.length : 0) + ')');
+        if (Date.now() - daily[daily.length - 1].time > 6 * 86400000) throw new Error('las velas diarias no estan al dia');
+        const res = PullbackDaily.processSymbol(sym, st, daily, Date.now(), { riskHeadroomPct: () => pullbackRiskHeadroomPct(sym) });
+        res.trades.forEach(t => ps.closed.push(t));
+        if (ps.closed.length > PullbackDaily.MAX_TRADES_KEPT) ps.closed.splice(0, ps.closed.length - PullbackDaily.MAX_TRADES_KEPT);
+        for (const ev of res.events) {
+          if (ev.type === 'DESCARTADA') { console.log(`[pullback-daily] ${sym}: entrada descartada (${ev.reason})`); continue; }
+          if (ev.fresh) { try { notifyPullbackEvent(sym, ev); } catch (err) { console.warn('[pullback-daily] aviso fallo:', err.message); } }
+        }
+        st.lastCheckAt = Date.now();
+        dirty = true;
+      } catch (e) {
+        st.status = 'error: ' + e.message;
+        console.warn(`[pullback-daily] ${sym}:`, e.message);
+      }
+      await sleep(1500);
+    }
+    if (dirty) savePullbackDaily();
+  } finally {
+    pullbackRunning = false;
+  }
+}
+// Vista para /api/state, /api/diag y el panel.
+function getPullbackDailyView() {
+  const ps = state.pullbackDaily;
+  if (!PullbackDaily || !ps) return null;
+  const now = Date.now();
+  const symbols = {};
+  let problem = null;
+  PULLBACK_SYMBOLS.forEach(sym => {
+    const cfg = PullbackDaily.SYSTEMS[sym];
+    const st = ps.symbols[sym] || {};
+    const closedTrades = ps.closed.filter(t => t.symbol === sym);
+    const disabled = !!process.env.PULLBACK_DAILY_DISABLED;
+    const healthy = !disabled && st.lastCheckAt != null && (now - st.lastCheckAt) <= 8 * 3600000 && !(st.status || '').startsWith('error');
+    // Entre el cierre de una vela y las 00:20 UTC del dia siguiente es normal que la ultima revision tenga hasta ~26 h: solo se marca problema si hay error o pasaron mas de 3 dias.
+    const stale = st.lastCheckAt != null && (now - st.lastCheckAt) > 3 * 86400000;
+    if (!disabled && ((st.status || '').startsWith('error') || stale) && !problem) problem = `${sym}: ${st.status && st.status.startsWith('error') ? st.status : 'sin revisar hace más de 3 días'}`;
+    symbols[sym] = {
+      name: cfg.name, system: cfg.label, stopAtr: cfg.stopAtr, maxHold: cfg.maxHold, riskPct: cfg.riskPct, spread: cfg.spread, decimals: cfg.decimals,
+      entryText: cfg.entryText, exitText: cfg.exitText, exitKind: cfg.exitKind,
+      pos: st.pos || null, pending: st.pending || null, exitPending: st.exitPending || null, indicators: st.indicators || null,
+      lastClose: st.lastClose != null ? st.lastClose : null, lastBarTime: st.lastBarTime != null ? st.lastBarTime : null, lastCheckAt: st.lastCheckAt || null,
+      status: disabled ? 'apagado por PULLBACK_DAILY_DISABLED' : (st.status || 'pendiente'), healthy,
+      stats: PullbackDaily.summarize(closedTrades), recent: closedTrades.slice(-5).reverse(), reviewAt: 60
+    };
+  });
+  return { version: 1, updatedAt: now, problem, symbols };
+}
+
 function startAutoRefreshLoop() {
   if (autoRefreshTimer) return;
   autoRefreshTick();
@@ -4705,6 +4852,12 @@ function startAutoRefreshLoop() {
     const goC = () => runCryptoChannels().catch(e => console.warn('[crypto-channels] error:', e.message));
     setTimeout(goC, 90 * 1000);
     setInterval(goC, 60 * 1000);
+  }
+  // v4.8.44: pullback diario US500/XAUUSD. Primer intento a los 120 s del arranque y revision cada 10 min (solo pide datos cuando cerro una vela diaria nueva).
+  if (PullbackDaily && !process.env.PULLBACK_DAILY_DISABLED) {
+    const goP = () => runPullbackDaily().catch(e => console.warn('[pullback-daily] error:', e.message));
+    setTimeout(goP, 120 * 1000);
+    setInterval(goP, 10 * 60 * 1000);
   }
   // v4.8.33: el backtest arranca a los 4 min (despues del primer ciclo en vivo) y se revisa cada 6 h.
   if (BacktestReport && !process.env.BACKTEST_REPORT_DISABLED) {
@@ -5012,5 +5165,7 @@ module.exports = {
   runBacktestReport, // v4.8.33: para pruebas y para dispararlo desde afuera si hace falta
   runTrendBacktest, // v4.8.36
   runTrendBoard, // v4.8.37
-  getCryptoChannelsView // v4.8.43
+  getCryptoChannelsView, // v4.8.43
+  getPullbackDailyView, // v4.8.44
+  runPullbackDaily // v4.8.44: para pruebas
 };
