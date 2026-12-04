@@ -1,6 +1,9 @@
 // ============================================================
 // PULSE TRADE v4.8.44 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.44b (4/12): SE APAGA TODA LA INTRADIA (kill_zone_ny, london_open_retest, supply_demand y session_breakout_vwap en XAUUSD y US500). Quedan operando solo los sistemas con evidencia: tendencia diaria 55/20 solo compras (XAUUSD, US500, BTCUSD, ETHUSD), pullback diario (US500, XAUUSD) y canales cripto (BTCUSD, ETHUSD).
+//  Motivo (datos reales de /api/state y /api/diag del 4/12): backtest de la app 261 operaciones, -0,07R por operacion y ningun tramo 60/40 positivo en conjunto; real en vivo 87G/174P, -16,9R en 68 dias; oro kill_zone_ny 4G/10P -3,08R con 6 perdidas seguidas. Ninguna combinacion intradia muestra ventaja despues de costos. El backtest de la app SIGUE midiendo lo apagado (BACKTEST_MEASURE_DISABLED).
+//  Tambien: la salud del pullback diario tolera 72 h sin revision (antes 8 h marcaba 'no sano' casi todo el dia aunque solo hay una vela diaria por dia, y en fin de semana ninguna). ENGINE_VERSION no cambia (4.8.44) para no recalcular backtests y no gastar cupo de Twelve Data. NO toca crypto-channels.js ni el tablero de tendencia.
 // Cambios v4.8.44 (2/12): REEMPLAZO DE LAS INTRADIA APAGADAS: PULLBACK DIARIO COMPRANDO EN US500 Y XAUUSD, CON AVISO AL CELULAR (modulo nuevo pullback-daily.js). NO toca estrategias intradia, SL/TP, umbrales, historial ni los canales cripto.
 //  Motivo: kill_zone_ny salio de US500 (-0,32R en 19 operaciones) y session_breakout_vwap de XAUUSD (-0,10R en 66), y quedaban sin reemplazo. Se probaron candidatos con datos propios y publicos antes de escribir codigo (velas diarias, costo 0,03% por operacion, stop 2 ATR, sin mirar el futuro): S&P 500 1999-2018: comprar tras un cierre debil (IBS < 0,2 o RSI(2) < 10) sobre la media de 200 dias dio +0,07R, +0,07R y +0,10R por operacion en los tres tramos (416 operaciones, ~21 por año, PF 1,38/1,38/1,51). Oro 2004-2025: RSI(2) < 10 sobre la media de 200 dias dio +0,18R, -0,03R y +0,06R (142 operaciones, ~6,5 por año): mas debil y dependiente del regimen. En oro el IBS no funciona y las ventas pierden: no se usan. Se descartaron IBS en oro, ventas en tendencia bajista y los patrones por hora del dia (inestables entre tramos).
 //  1) pullback-daily.js: señal al cierre de la vela diaria, entrada a la apertura siguiente, stop 2 ATR(14), salida US500 con IBS > 0,8 y oro sobre la media de 5 dias, maximo 10 velas, compuerta de costo (spread <= 25% del stop). Mismo codigo que el backtest: reproducido barra por barra da 410 operaciones y +0,078R en US500 y 142 y +0,094R en oro.
@@ -899,15 +902,16 @@ const CONFIG = {
   // como estaba: ya era redundante desde que el motor SMC se sacó de engine.js en
   // agosto, no se tocó por no ser parte de esta sesión.
   DISABLED_STRATEGIES_BY_SYMBOL: {
-    XAUUSD: ['smc', 'session_breakout_vwap'], // v4.8.40: -0,10R por operacion en 66 (backtest 28/11); revertir: ['smc']
+    // v4.8.44b (4/12): TODA la intradia apagada en oro y US500. Evidencia: backtest de la app 261 operaciones, -0,07R por operacion (session_breakout_vwap -0,09R PF 0,83; kill_zone_ny -0,04R PF 0,94; london_open_retest -0,05R PF 0,91); real en vivo 87G/174P, -16,9R en 68 dias; kill_zone_ny de oro 4G/10P, -3,08R y 6 perdidas seguidas. Revertir: volver a ['smc', 'session_breakout_vwap'] (oro) y ['smc', 'kill_zone_ny'] (US500).
+    XAUUSD: ['smc', 'session_breakout_vwap', 'kill_zone_ny', 'london_open_retest', 'supply_demand'],
     EURUSD: ['smc'],
-    US500: ['smc', 'kill_zone_ny'], // v4.8.40: -0,32R por operacion en 19 (backtest 28/11); revertir: ['smc']
+    US500: ['smc', 'kill_zone_ny', 'session_breakout_vwap', 'london_open_retest', 'supply_demand'],
     GBPUSD: ['smc']
   },
   // v4.8.40: combinaciones apagadas por DECISION que el backtest de la app sigue midiendo (no afecta a lo vivo).
   BACKTEST_MEASURE_DISABLED: {
-    XAUUSD: ['session_breakout_vwap'],
-    US500: ['kill_zone_ny']
+    XAUUSD: ['session_breakout_vwap', 'kill_zone_ny', 'london_open_retest', 'supply_demand'],
+    US500: ['kill_zone_ny', 'session_breakout_vwap', 'london_open_retest', 'supply_demand']
   },
   // NUEVO (20/9): MODO SOMBRA para activos nuevos. Con el Motor de Rentabilidad V1, una
   // combinación símbolo+estrategia sin operaciones LIVE solo puede operar si su confianza
@@ -1698,7 +1702,6 @@ const ResponseCache = {
   clear() { this.data = {}; },
   clearSymbol(symbol) { Object.keys(this.data).forEach(key => { if (key.includes(symbol)) delete this.data[key]; }); }
 };
-
 // v4.8: NewsCalendar — insumo interno para computeContextualScore() (custom-strategies.js).
 // A pedido explícito de Soy: la noticia NO se muestra en la UI ni en la señal como campo
 // nuevo, solo ajusta el score contextual que ya existe (mismo mecanismo que el historial
@@ -2584,7 +2587,6 @@ function updatePatternStats(entry) {
   });
   localStorage.setItem('pt_pattern_stats', JSON.stringify(state.patternStats));
 }
-
 function updateStrategyStatsBySymbol(entry) {
   if (entry.result !== 'win' && entry.result !== 'loss') return;
   const symbol = entry.symbol, key = entry.source || 'legacy_untagged'; // FIX (15/9, auditoría): ver nota en pushSignalHistory
@@ -4348,7 +4350,6 @@ async function autoRefreshTick() {
     autoRefreshTimer = setTimeout(autoRefreshTick, delay);
   }
 }
-
 // v4.8.33 (6/11): backtest en R corrido dentro de la app (ver backtest-report.js y el changelog 4.8.33).
 // v4.8.34 (6/11): guardas del backtest en R. Ver changelog.
 const BACKTEST_MIN_FREE_CREDITS = 150;
@@ -4828,7 +4829,7 @@ function getPullbackDailyView() {
     const st = ps.symbols[sym] || {};
     const closedTrades = ps.closed.filter(t => t.symbol === sym);
     const disabled = !!process.env.PULLBACK_DAILY_DISABLED;
-    const healthy = !disabled && st.lastCheckAt != null && (now - st.lastCheckAt) <= 8 * 3600000 && !(st.status || '').startsWith('error');
+    const healthy = !disabled && st.lastCheckAt != null && (now - st.lastCheckAt) <= 72 * 3600000 && !(st.status || '').startsWith('error');
     // Entre el cierre de una vela y las 00:20 UTC del dia siguiente es normal que la ultima revision tenga hasta ~26 h: solo se marca problema si hay error o pasaron mas de 3 dias.
     const stale = st.lastCheckAt != null && (now - st.lastCheckAt) > 3 * 86400000;
     if (!disabled && ((st.status || '').startsWith('error') || stale) && !problem) problem = `${sym}: ${st.status && st.status.startsWith('error') ? st.status : 'sin revisar hace más de 3 días'}`;
