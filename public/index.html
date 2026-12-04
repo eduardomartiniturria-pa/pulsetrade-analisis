@@ -571,6 +571,53 @@ function renderChannelCard(symbol) {
   </div>${channelResultsHtml(c)}`;
 }
 
+
+// ---------------------------------------------------------
+// (2/12) PULLBACK DIARIO DE US500 Y XAUUSD (comprando). Lee state.pullbackDaily (lo calcula pullback-daily.js en el servidor).
+// Solo aparece cuando hay una señal lista para operar o una posicion abierta: sin señal no muestra nada.
+// ---------------------------------------------------------
+const PULLBACK_ASSETS = ['US500', 'XAUUSD'];
+function renderPullbackCard(symbol) {
+  const pv = lastState.pullbackDaily;
+  const c = pv && pv.symbols && pv.symbols[symbol];
+  if (!c) return '';
+  const d = c.decimals;
+  const exitTxt = c.exitKind === 'ibs' ? 'cuando un día cierre en el tercio alto de su rango (IBS mayor a 0,8)' : 'cuando un día cierre sobre su media de 5 días';
+  const warn = c.healthy || c.lastCheckAt == null ? '' : `<span class="badge-smc">⚠️ ${String(c.status || '').slice(0, 60)}</span>`;
+  const riesgo = x => `Riesgo ${String(x).replace('.', ',')}% de la cuenta (tope total 2%)`;
+  if (c.pos) {
+    const p = c.pos;
+    const salir = !!c.exitPending;
+    return `<div class="signal-card long">
+      <div class="signal-title">⚡ ${c.system}</div>
+      <div class="signal-badges-row"><span class="badge-smc">Desde ${fmtShort(p.entryTime)}</span><span class="badge-smc">Día ${p.barsHeld + 1} de ${c.maxHold}</span>${warn}</div>
+      <div class="signal-action-row"><span class="signal-action ${salir ? 'short' : 'long'}">${salir ? 'SALIR' : 'COMPRADO'}</span><span class="signal-pair">${c.name}</span></div>
+      <div class="signal-reason">${salir ? `La condición de salida se cumplió: cerrá la posición ${c.exitText || 'en la próxima apertura'}.` : `Posición abierta. Salí ${exitTxt}, a los ${c.maxHold} días, o si el precio toca el stop.`}</div>
+      <div class="levels-row wide">
+        <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmtN(p.entry, d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(p.stop, d)}</div><div class="level-diff">${fmtN(p.risk, d)} de distancia (${c.stopAtr} ATR)</div></div>
+      </div>
+      <div class="signal-footer"><span>${p.riskPct != null ? riesgo(p.riskPct) : 'Riesgo según el tope total'}</span></div>
+    </div>`;
+  }
+  if (c.pending) {
+    const q = c.pending;
+    const dist = c.stopAtr * q.atr;
+    return `<div class="signal-card long">
+      <div class="signal-title">⚡ ${c.system}</div>
+      <div class="signal-badges-row"><span class="badge-smc">Señal del último cierre diario</span>${warn}</div>
+      <div class="signal-action-row"><span class="signal-action long">COMPRAR</span><span class="signal-pair">${c.name}</span></div>
+      <div class="signal-reason">Comprá ${c.entryText}. El stop va a ${fmtN(dist, d)} de distancia bajo tu precio de entrada (${c.stopAtr} ATR). Salí ${exitTxt}, o a los ${c.maxHold} días.</div>
+      <div class="levels-row wide">
+        <div class="level-box entry"><div class="level-label">Cierre de referencia</div><div class="level-value entry">${fmtN(q.close, d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop (si entrás en la referencia)</div><div class="level-value sl">${fmtN(q.close - dist, d)}</div><div class="level-diff">${fmtN(dist, d)} de distancia</div></div>
+      </div>
+      <div class="signal-footer"><span>${q.riskPct != null ? riesgo(q.riskPct) : ''}</span></div>
+    </div>`;
+  }
+  return '';
+}
+
 // Un bloque por activo: título, precio, canal de ruptura (BTC/ETH), tendencia diaria y, en los activos del ciclo en vivo, las señales de 15 min.
 function renderAssetBlock(symbol) {
   const live = LIVE_ASSETS.indexOf(symbol) >= 0;
@@ -579,6 +626,7 @@ function renderAssetBlock(symbol) {
     <div class="asset-block-header"><span class="asset-block-title">${symbol}</span></div>
     ${renderPriceCard(symbol)}
     ${CHANNEL_ASSETS.indexOf(symbol) >= 0 ? renderChannelCard(symbol) : ''}
+    ${PULLBACK_ASSETS.indexOf(symbol) >= 0 ? renderPullbackCard(symbol) : ''}
     ${trend}
     ${live ? renderAllStrategyCards(symbol) : ''}
   </div>
@@ -634,6 +682,7 @@ async function refresh() {
     const ageMin = (Date.now() - lastState.updatedAt) / 60000;
     if (ageMin > 20) setHealth('warn', `⚠️ El motor no se actualiza desde las ${fmtTime(lastState.updatedAt)} (hace ${Math.round(ageMin)} min)`);
     else if (lastState.cryptoChannels && lastState.cryptoChannels.problem) setHealth('warn', `⚠️ Canales BTC/ETH: ${lastState.cryptoChannels.problem}`);
+    else if (lastState.pullbackDaily && lastState.pullbackDaily.problem) setHealth('warn', `⚠️ Pullback diario: ${lastState.pullbackDaily.problem}`);
     else setHealth('ok', `✅ Motor funcionando · último análisis ${fmtTime(lastState.updatedAt)}${lastState.cryptoChannels ? ' · canales BTC/ETH al día' : ''}`);
     document.getElementById('status').textContent = `Actualizado ${fmtTime(lastState.updatedAt)} · ${lastState.subscriberCount} dispositivo(s) recibiendo notificaciones`;
   } catch (e) {
