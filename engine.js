@@ -1,6 +1,13 @@
 // ============================================================
 // PULSE TRADE v4.8.44 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.44c (5/12): DECISION DE TRADING (la intradia queda SOLO en XAUUSD; US500 y ETHUSD salen de lo intradia). NO toca estrategias, SL/TP, umbrales ni custom-strategies.js.
+//  1) DISABLED_STRATEGIES_BY_SYMBOL.XAUUSD = ['smc', 'session_breakout_vwap', 'london_open_retest', 'supply_demand']: kill_zone_ny sale de la lista y vuelve a operar en oro (ventana NY 9:30-12:30). Motivo: es la unica combinacion intradia positiva del backtest de la app (+0,29R en 12 operaciones, ultimo 40% +6,70R) y la regla B5 (28/11) pide 60 operaciones de backtest antes de apagar una combinacion; el apagado del 4/12 se hizo con 12. En vivo va 4G/10P -3,08R (muestra chica y en contra): opera en PROBATION con riesgo x0,5 (ya implementado) y se revisa a las 30 operaciones reales; si el promedio es < 0R se diagnostica y corrige la logica con datos. Revertir: volver a agregar 'kill_zone_ny' a la lista.
+//  2) CONFIG.PAUSED_SYMBOLS = ['EURUSD', 'GBPUSD', 'US500']: US500 deja de gastar cupo de Twelve Data en el ciclo de 15 min (quote + velas 15m + velas H1 por ciclo) porque no tiene ninguna estrategia intradia encendida. Sigue consultandose solo si tiene una operacion abierta. NO afecta el tablero de tendencia ni el pullback diario (piden sus propias velas diarias). Revertir: sacar 'US500' de PAUSED_SYMBOLS.
+//  3) CRYPTO_CHANNEL_SYMBOLS = ['BTCUSD']: ETHUSD sale de los canales (1 operacion real, -1,02R; el backtest externo de la misma configuracion 4h 20/10 da negativo; se mueve con BTC y compartia el cupo de 0,5% sin diversificar). La tendencia diaria sigue avisando en BTC y ETH, y cryptoOpenCount() sigue contando las posiciones de tendencia de los dos para repartir el cupo. El historial de ETH queda guardado en pt_crypto_channels_v1. Revertir: volver a ['BTCUSD', 'ETHUSD'].
+//  4) Cupo de Twelve Data: con una posicion de canal abierta el control de stop pasa de cada 4 min a cada 10 min (de 360 a 144 pedidos por dia por posicion; segun el codigo, unos 300 de los 662 pedidos del 4/12 salieron de ahi con el BTC short abierto). El stop real esta en MT5: solo cambia la demora maxima del aviso (10 min).
+//  5) Backtest de la app: el oro baja ~20 meses de velas de 15m y 1h (antes ~5-7). Motivo: con 5 meses el oro daba 12 operaciones de kill_zone_ny y 11 de london_open_retest, y la regla de 40+ operaciones tardaba mas de un año en cumplirse; con 20 meses se alcanzan en la proxima corrida del backtest (<24 h tras el deploy). london_open_retest sigue apagada en vivo y medida en el backtest: se activa si pasa el criterio (40+ operaciones, ambos tramos 60/40 positivos, PF > 1,2); si no, se corrige con la distribucion de resultados de esa muestra mas grande. Verificar en /api/state -> diagnostics.backtestReport la fecha de la primera vela del oro.
+//  ENGINE_VERSION no cambia (4.8.44). Confirmar en /api/diag -> disabledBySymbol: XAUUSD sin 'kill_zone_ny'; US500 con las cinco apagadas.
 // Cambios v4.8.44b (4/12): SE APAGA TODA LA INTRADIA (kill_zone_ny, london_open_retest, supply_demand y session_breakout_vwap en XAUUSD y US500). Quedan operando solo los sistemas con evidencia: tendencia diaria 55/20 solo compras (XAUUSD, US500, BTCUSD, ETHUSD), pullback diario (US500, XAUUSD) y canales cripto (BTCUSD, ETHUSD).
 //  Motivo (datos reales de /api/state y /api/diag del 4/12): backtest de la app 261 operaciones, -0,07R por operacion y ningun tramo 60/40 positivo en conjunto; real en vivo 87G/174P, -16,9R en 68 dias; oro kill_zone_ny 4G/10P -3,08R con 6 perdidas seguidas. Ninguna combinacion intradia muestra ventaja despues de costos. El backtest de la app SIGUE midiendo lo apagado (BACKTEST_MEASURE_DISABLED).
 //  Tambien: la salud del pullback diario tolera 72 h sin revision (antes 8 h marcaba 'no sano' casi todo el dia aunque solo hay una vela diaria por dia, y en fin de semana ninguna). ENGINE_VERSION no cambia (4.8.44) para no recalcular backtests y no gastar cupo de Twelve Data. NO toca crypto-channels.js ni el tablero de tendencia.
@@ -597,7 +604,6 @@ const TREND_EXTRA_ASSETS = {
 };
 const TREND_EXTRA_SPREAD_PIPS = { BTCUSD: 30, ETHUSD: 15 }; // ESTIMADO (~US$30 en BTC, ~US$1.5 en ETH): ajustar con el spread real de la cuenta
 const TREND_BOARD_SYMBOLS = ['XAUUSD', 'US500', 'BTCUSD', 'ETHUSD'];
-
 const CONFIG = {
   REFRESH_INTERVAL: 30000,
   HISTORY_LIMIT: 50,
@@ -698,7 +704,8 @@ const CONFIG = {
     PATTERN_MAX_BONUS: 8
   },
   // v4.8.35: activos pausados del ciclo en vivo (ver changelog). Siguen en ASSETS y en el backtest.
-  PAUSED_SYMBOLS: ['EURUSD', 'GBPUSD'],
+  // v4.8.44c (5/12): US500 tambien se pausa del ciclo de 15 min (sin estrategias intradia encendidas; sigue con tendencia diaria y pullback diario, que piden sus propias velas).
+  PAUSED_SYMBOLS: ['EURUSD', 'GBPUSD', 'US500'],
   BACKTEST: {
     SYMBOLS: ['XAUUSD', 'EURUSD', 'US500', 'GBPUSD'],
     CANDLE_LIMIT: 1000,
@@ -903,14 +910,15 @@ const CONFIG = {
   // agosto, no se tocó por no ser parte de esta sesión.
   DISABLED_STRATEGIES_BY_SYMBOL: {
     // v4.8.44b (4/12): TODA la intradia apagada en oro y US500. Evidencia: backtest de la app 261 operaciones, -0,07R por operacion (session_breakout_vwap -0,09R PF 0,83; kill_zone_ny -0,04R PF 0,94; london_open_retest -0,05R PF 0,91); real en vivo 87G/174P, -16,9R en 68 dias; kill_zone_ny de oro 4G/10P, -3,08R y 6 perdidas seguidas. Revertir: volver a ['smc', 'session_breakout_vwap'] (oro) y ['smc', 'kill_zone_ny'] (US500).
-    XAUUSD: ['smc', 'session_breakout_vwap', 'kill_zone_ny', 'london_open_retest', 'supply_demand'],
+    // v4.8.44c (5/12): kill_zone_ny VUELVE en XAUUSD (unica intradia positiva del backtest, +0,29R en 12 operaciones; ver changelog 4.8.44c).
+    XAUUSD: ['smc', 'session_breakout_vwap', 'london_open_retest', 'supply_demand'],
     EURUSD: ['smc'],
     US500: ['smc', 'kill_zone_ny', 'session_breakout_vwap', 'london_open_retest', 'supply_demand'],
     GBPUSD: ['smc']
   },
   // v4.8.40: combinaciones apagadas por DECISION que el backtest de la app sigue midiendo (no afecta a lo vivo).
   BACKTEST_MEASURE_DISABLED: {
-    XAUUSD: ['session_breakout_vwap', 'kill_zone_ny', 'london_open_retest', 'supply_demand'],
+    XAUUSD: ['session_breakout_vwap', 'london_open_retest', 'supply_demand'], // v4.8.44c: kill_zone_ny ya no esta apagada, se mide como cualquier estrategia viva
     US500: ['kill_zone_ny', 'session_breakout_vwap', 'london_open_retest', 'supply_demand']
   },
   // NUEVO (20/9): MODO SOMBRA para activos nuevos. Con el Motor de Rentabilidad V1, una
@@ -4411,8 +4419,9 @@ async function runBacktestReport(force = false) {
       yieldFn: () => sleep(4),
       progress: msg => { state.backtestReportStatus = msg; },
       shouldAbort: () => isProviderInCooldown('twelveData'),
-      fetchM15: sym => BacktestEngine.fetchCandlesPaged(sym, '15m', 5000, sym === 'US500' ? 1 : 3),
-      fetchH1: sym => BacktestEngine.fetchCandlesPaged(sym, '1h', 5000, 1),
+      // v4.8.44c: historia mas larga SOLO para el oro (unico activo con intradia viva): 8 paginas de 15m (~20 meses) y 3 de 1h (~20 meses) en vez de 3 y 1 (~5-7 meses), para llegar a 40+ operaciones por estrategia y poder aplicar el criterio de siempre. Costo: +7 pedidos por corrida (1 por dia).
+      fetchM15: sym => BacktestEngine.fetchCandlesPaged(sym, '15m', 5000, sym === 'XAUUSD' ? 8 : (sym === 'US500' ? 1 : 3)),
+      fetchH1: sym => BacktestEngine.fetchCandlesPaged(sym, '1h', 5000, sym === 'XAUUSD' ? 3 : 1),
       variants: [
         { name: 'actual', flags: {}, description: 'Codigo tal como esta en vivo (kill_zone_ny con retesteo, session_breakout_vwap con salida unica en +1R, london_open_retest).' },
         { name: 'previo', flags: { kzRetest: false, sbvExitR: null }, description: 'kill_zone_ny con entrada a mercado en la vela de ruptura y session_breakout_vwap con TP1 1.5R / TP2 2R (london_open_retest igual).' }
@@ -4584,7 +4593,7 @@ async function runTrendBoard(force = false) {
 // v4.8.43: CANALES DE RUPTURA EN BTCUSD / ETHUSD (ver crypto-channels.js y el changelog 4.8.43).
 // Corre aparte del ciclo de 15 min: pide solo velas de 1h a Twelve Data cuando cerro una vela nueva o hay una posicion abierta.
 // ---------------------------------------------------------
-const CRYPTO_CHANNEL_SYMBOLS = ['BTCUSD', 'ETHUSD'];
+const CRYPTO_CHANNEL_SYMBOLS = ['BTCUSD']; // v4.8.44c (5/12): ETHUSD sale de los canales (ver changelog); la tendencia diaria sigue en BTC y ETH
 const CRYPTO_CHANNEL_RISK_CUPO_PCT = 0.5; // cupo unico de riesgo cripto (% de la cuenta): base 1% x 0,5; se reparte entre las posiciones cripto abiertas
 let cryptoChannelsRunning = false;
 function saveCryptoChannels() {
@@ -4596,6 +4605,9 @@ function cryptoOpenCount(extra) {
   let n = extra || 0;
   CRYPTO_CHANNEL_SYMBOLS.forEach(sym => {
     if (cs.symbols[sym] && cs.symbols[sym].pos) n++;
+  });
+  // v4.8.44c: la tendencia diaria sigue en BTC y ETH y comparte el mismo cupo de riesgo cripto.
+  ['BTCUSD', 'ETHUSD'].forEach(sym => {
     if (trendOpenForSymbol(sym)) n++;
   });
   return n;
@@ -4645,7 +4657,7 @@ async function runCryptoChannels() {
       const newBarDue = st.lastBarTime == null || now >= st.lastBarTime + 2 * tfMs + 15000;
       const hasPos = !!st.pos;
       if (!newBarDue && !hasPos) continue;
-      const minGap = hasPos && !newBarDue ? 4 * 60 * 1000 : 45 * 1000; // con posicion abierta: control de stop cada 4 min
+      const minGap = hasPos && !newBarDue ? 10 * 60 * 1000 : 45 * 1000; // v4.8.44c: con posicion abierta: control de stop cada 10 min (antes 4; el stop real esta en MT5)
       if (st.lastFetchAt && now - st.lastFetchAt < minGap) continue;
       if (isProviderInCooldown('twelveData')) { st.status = 'Twelve Data en cooldown, se reintenta'; continue; }
       st.lastFetchAt = now;
