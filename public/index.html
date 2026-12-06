@@ -178,8 +178,10 @@ function fmtPct(p) { return (p === null || p === undefined || isNaN(p)) ? '0' : 
 
 // Hora en 24 h forzada (hourCycle:'h23'): en algunos navegadores 'es-AR' mostraba 12 horas sin a.m./p.m.
 // y las horas de la tarde parecían de la mañana. El dato guardado (epoch ms) siempre fue correcto.
-const TIME_OPTS = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
-const DATETIME_OPTS = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
+// 6/12: las horas se muestran SIEMPRE en hora de Cordoba, Argentina (UTC-3, sin horario de verano), sin depender de la zona del telefono.
+const APP_TZ = 'America/Argentina/Cordoba';
+const TIME_OPTS = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: APP_TZ };
+const DATETIME_OPTS = { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23', timeZone: APP_TZ };
 function fmtTime(ts) { return new Date(ts).toLocaleTimeString('es-AR', TIME_OPTS); }
 function fmtDateTime(ts) { return new Date(ts).toLocaleString('es-AR', DATETIME_OPTS); }
 
@@ -506,7 +508,7 @@ function renderAllStrategyCards(symbol) {
 // (1/12) CANAL DE RUPTURA DE BTC Y ETH (compra y venta). Lee state.cryptoChannels (lo calcula crypto-channels.js en el servidor).
 // Siempre muestra la tarjeta: con posición abierta (LONG/SHORT con entrada, stop y salida) o sin posición (qué nivel tiene que romper el precio).
 // ---------------------------------------------------------
-function fmtShort(ts) { return new Date(ts).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+function fmtShort(ts) { return new Date(ts).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: APP_TZ }); }
 function renderChannelCard(symbol) {
   const cc = lastState.cryptoChannels;
   const c = cc && cc.symbols && cc.symbols[symbol];
@@ -602,12 +604,50 @@ function renderAssetBlock(symbol) {
 
 function renderHistory() {
   const el = document.getElementById('history');
-  const hist = lastState.history || [];
+  // 6/12: las operaciones cerradas del canal cripto y del pullback diario (state.cryptoChannels / state.pullbackDaily -> symbols[x].recent) no
+  // estaban en state.history y por eso desaparecian de la pantalla al cerrarse. Se suman aca, normalizadas, sin tocar el historial de la intradia.
+  const closedExtra = [];
+  [lastState.cryptoChannels, lastState.pullbackDaily].forEach(src => {
+    const syms = src && src.symbols ? src.symbols : {};
+    Object.keys(syms).forEach(k => {
+      const sy = syms[k];
+      (sy.recent || []).forEach(t => {
+        const side = t.side === 'short' || t.side === -1 || t.type === 'short' ? 'short' : 'long';
+        const r = t.r != null ? t.r : (t.rMultiple != null ? t.rMultiple : null);
+        closedExtra.push({
+          symbol: t.symbol || k, type: side, decimals: sy.decimals, closedTrade: true,
+          timestamp: t.exitTime || t.closedAt || t.exitAt || t.entryTime || 0,
+          entry: t.entry, sl: t.stop != null ? t.stop : t.sl, exit: t.exit != null ? t.exit : (t.exitPrice != null ? t.exitPrice : t.price),
+          rMultiple: r, result: r == null ? '' : (r > 0 ? 'win' : 'loss')
+        });
+      });
+    });
+  });
+  const hist = (lastState.history || []).concat(closedExtra).sort((x, y) => (x.timestamp || 0) - (y.timestamp || 0));
   if (!hist.length) { el.innerHTML = '<div class="history-empty">Todavía no hay historial.</div>'; return; }
-  // El array llega del servidor de la señal más vieja a la más nueva: se toman las últimas 15 y se invierten
+  // Se ordena de la más vieja a la más nueva: se toman las últimas 15 y se invierten
   // para mostrar la más nueva arriba (9/8: antes se tomaban las 15 más viejas y el panel parecía clavado).
   el.innerHTML = hist.slice(-15).reverse().map(h => {
     const dec = h.decimals ?? 2;
+    if (h.closedTrade) {
+      const ok = h.result === 'win';
+      return `
+    <div class="history-card">
+      <div class="history-top">
+        <div>
+          <div class="history-left">${h.symbol} <span style="color:${h.type === 'long' ? '#4ade80' : '#f87171'}">${h.type === 'long' ? 'COMPRA' : 'VENTA'}</span></div>
+          <div class="history-detail">${h.timestamp ? 'Cerró ' + fmtDateTime(h.timestamp) : 'Cerrada'}</div>
+        </div>
+        <div class="badge-resolved ${ok ? 'win' : 'loss'}">${h.rMultiple == null ? 'Cerrada' : (ok ? '✅ Ganó' : '🛑 Perdió')}</div>
+      </div>
+      <div class="history-levels">
+        <div class="history-level-item"><span class="history-level-label">Entrada</span><span class="history-level-value">${h.entry != null ? fmt(h.entry, dec) : '--'}</span></div>
+        <div class="history-level-item"><span class="history-level-label">SL</span><span class="history-level-value">${h.sl != null ? fmt(h.sl, dec) : '--'}</span></div>
+        <div class="history-level-item"><span class="history-level-label">Salida</span><span class="history-level-value">${h.exit != null ? fmt(h.exit, dec) : '--'}</span></div>
+        <div class="history-level-item"><span class="history-level-label">Resultado</span><span class="history-level-value">${h.rMultiple != null ? (h.rMultiple > 0 ? '+' : '') + h.rMultiple.toFixed(2) + 'R' : '--'}</span></div>
+      </div>
+    </div>`;
+    }
     const resultBadge = h.result === 'win' ? '✅ Ganó' : h.result === 'loss' ? '🛑 Perdió' : h.result === 'expired' ? '⌛ Expiró (sin datos)' : '⏳ En curso';
     const resultClass = h.result === 'win' ? 'win' : h.result === 'loss' ? 'loss' : h.result === 'expired' ? 'expired' : '';
     return `
