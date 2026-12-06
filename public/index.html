@@ -518,13 +518,19 @@ function renderChannelCard(symbol) {
   const warn = c.healthy ? '' : `<span class="badge-smc">⚠️ ${c.lastBarTime == null ? 'iniciando: ' + c.status : 'sin actualizar hace ' + c.lagMin + ' min'}</span>`;
   const lv = c.levels;
   if (c.pos) {
-    // 5/12: tarjeta simple. Solo dice si estas COMPRADO o VENDIDO en el activo y cuando cerrar. Sin entrada/stop/R/nombre del sistema (el stop ya esta en MT5 y el aviso push dice cuando cerrar).
+    // 5/12: tarjeta del canal cripto sin nombres tecnicos (sin "Canal 1h 55/20" ni "Compra y venta"): VENDIDO/COMPRADO + entrada, stop, salida y ganancia en R.
     const p = c.pos, isLong = p.side === 1, cls = isLong ? 'long' : 'short';
     const exitLvl = lv ? (isLong ? lv.exitLongBelow : lv.exitShortAbove) : null;
+    const rNow = (price != null && p.risk) ? p.side * (price - p.entry) / p.risk : null;
     return `<div class="signal-card ${cls}">
       <div class="signal-action-row"><span class="signal-action ${cls}">${isLong ? 'COMPRADO' : 'VENDIDO'}</span><span class="signal-pair">${c.name}</span></div>
       ${warn ? `<div class="signal-badges-row">${warn}</div>` : ''}
-      <div class="signal-reason">${exitLvl != null ? `Cerrá si una ${vela} cierra ${isLong ? 'bajo' : 'sobre'} ${fmtN(exitLvl, d)}.` : 'Cerrá cuando llegue el aviso.'}</div>
+      <div class="levels-row wide">
+        <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmtN(p.entry, d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(p.stop, d)}</div></div>
+        <div class="level-box entry"><div class="level-label">Cerrar si una vela de ${c.tfHours === 1 ? '1 hora' : '4 horas'} cierra ${isLong ? 'bajo' : 'sobre'}</div><div class="level-value entry">${exitLvl != null ? fmtN(exitLvl, d) : '--'}</div></div>
+      </div>
+      ${price != null ? `<div class="price-live-row"><span class="price-live-label">Precio actual</span><span><span class="price-live-value">${fmtN(price, d)}</span>${rNow != null ? `<span class="price-move ${rNow >= 0 ? 'favorable' : 'against'}">${rNow >= 0 ? '▲' : '▼'} ${rNow > 0 ? '+' : ''}${fmtN(rNow, 2)}R</span>` : ''}</span></div>` : ''}
     </div>`;
   }
   return '';
