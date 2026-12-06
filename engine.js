@@ -1,6 +1,11 @@
 // ============================================================
 // PULSE TRADE v4.8.44 - MOTOR DE SEÑALES PROFESIONAL
 // ============================================================
+// Cambios v4.8.44d (5/12 noche): SOLO cupo de Twelve Data y diagnostico. NO toca estrategias, SL/TP, umbrales, activos ni custom-strategies.js. ENGINE_VERSION no cambia (4.8.44) para no recalcular backtests.
+//  1) RequestTracker.recordDetail(): cuenta cada pedido a Twelve Data por simbolo, intervalo y tamano (ej. 'BTC/USD 1h x500'). Se ve en /api/state -> diagnostics.twelveDataDetalle y como linea '[twelvedata] ...' en los logs de Render cada 30 min. Motivo: el 5/12 (sabado, todo cerrado salvo cripto) el contador llego a 583 y el codigo solo explica ~200-250.
+//  2) Backtests y tablero de tendencia: con TWELVEDATA_DAILY_LIMIT=none el cupo restante daba 'infinito' y nada frenaba a los trabajos de fondo. Ahora usan 800 (TD_REFERENCE_DAILY_CREDITS) como referencia cuando no hay tope interno: no arrancan si quedan menos de 150 (backtest en R), 50 (backtest de tendencia) o 20 (tablero). No cambia el ciclo en vivo.
+//  3) Corregido el renglon del changelog 4.8.44b sobre los tramos 60/40.
+//  Revertir 2): en runBacktestReport, runTrendBacktest y runTrendBoard, calcular remaining con 'u.limit ? (u.limit - u.used) : Infinity'.
 // Cambios v4.8.44c (5/12): DECISION DE TRADING (la intradia queda SOLO en XAUUSD; US500 y ETHUSD salen de lo intradia). NO toca estrategias, SL/TP, umbrales ni custom-strategies.js.
 //  1) DISABLED_STRATEGIES_BY_SYMBOL.XAUUSD = ['smc', 'session_breakout_vwap', 'london_open_retest', 'supply_demand']: kill_zone_ny sale de la lista y vuelve a operar en oro (ventana NY 9:30-12:30). Motivo: es la unica combinacion intradia positiva del backtest de la app (+0,29R en 12 operaciones, ultimo 40% +6,70R) y la regla B5 (28/11) pide 60 operaciones de backtest antes de apagar una combinacion; el apagado del 4/12 se hizo con 12. En vivo va 4G/10P -3,08R (muestra chica y en contra): opera en PROBATION con riesgo x0,5 (ya implementado) y se revisa a las 30 operaciones reales; si el promedio es < 0R se diagnostica y corrige la logica con datos. Revertir: volver a agregar 'kill_zone_ny' a la lista.
 //  2) CONFIG.PAUSED_SYMBOLS = ['EURUSD', 'GBPUSD', 'US500']: US500 deja de gastar cupo de Twelve Data en el ciclo de 15 min (quote + velas 15m + velas H1 por ciclo) porque no tiene ninguna estrategia intradia encendida. Sigue consultandose solo si tiene una operacion abierta. NO afecta el tablero de tendencia ni el pullback diario (piden sus propias velas diarias). Revertir: sacar 'US500' de PAUSED_SYMBOLS.
@@ -9,7 +14,7 @@
 //  5) Backtest de la app: el oro baja ~20 meses de velas de 15m y 1h (antes ~5-7). Motivo: con 5 meses el oro daba 12 operaciones de kill_zone_ny y 11 de london_open_retest, y la regla de 40+ operaciones tardaba mas de un año en cumplirse; con 20 meses se alcanzan en la proxima corrida del backtest (<24 h tras el deploy). london_open_retest sigue apagada en vivo y medida en el backtest: se activa si pasa el criterio (40+ operaciones, ambos tramos 60/40 positivos, PF > 1,2); si no, se corrige con la distribucion de resultados de esa muestra mas grande. Verificar en /api/state -> diagnostics.backtestReport la fecha de la primera vela del oro.
 //  ENGINE_VERSION no cambia (4.8.44). Confirmar en /api/diag -> disabledBySymbol: XAUUSD sin 'kill_zone_ny'; US500 con las cinco apagadas.
 // Cambios v4.8.44b (4/12): SE APAGA TODA LA INTRADIA (kill_zone_ny, london_open_retest, supply_demand y session_breakout_vwap en XAUUSD y US500). Quedan operando solo los sistemas con evidencia: tendencia diaria 55/20 solo compras (XAUUSD, US500, BTCUSD, ETHUSD), pullback diario (US500, XAUUSD) y canales cripto (BTCUSD, ETHUSD).
-//  Motivo (datos reales de /api/state y /api/diag del 4/12): backtest de la app 261 operaciones, -0,07R por operacion y ningun tramo 60/40 positivo en conjunto; real en vivo 87G/174P, -16,9R en 68 dias; oro kill_zone_ny 4G/10P -3,08R con 6 perdidas seguidas. Ninguna combinacion intradia muestra ventaja despues de costos. El backtest de la app SIGUE midiendo lo apagado (BACKTEST_MEASURE_DISABLED).
+//  Motivo (datos reales de /api/state y /api/diag del 4/12): backtest de la app 261 operaciones, -0,07R por operacion en conjunto y tramos 60/40 mixtos (kill_zone_ny ultimo 40% +6,70R; london_open_retest primer 60% +3,95R); real en vivo 87G/174P, -16,9R en 68 dias; oro kill_zone_ny 4G/10P -3,08R con 6 perdidas seguidas. Ninguna combinacion intradia muestra ventaja despues de costos. El backtest de la app SIGUE midiendo lo apagado (BACKTEST_MEASURE_DISABLED).
 //  Tambien: la salud del pullback diario tolera 72 h sin revision (antes 8 h marcaba 'no sano' casi todo el dia aunque solo hay una vela diaria por dia, y en fin de semana ninguna). ENGINE_VERSION no cambia (4.8.44) para no recalcular backtests y no gastar cupo de Twelve Data. NO toca crypto-channels.js ni el tablero de tendencia.
 // Cambios v4.8.44 (2/12): REEMPLAZO DE LAS INTRADIA APAGADAS: PULLBACK DIARIO COMPRANDO EN US500 Y XAUUSD, CON AVISO AL CELULAR (modulo nuevo pullback-daily.js). NO toca estrategias intradia, SL/TP, umbrales, historial ni los canales cripto.
 //  Motivo: kill_zone_ny salio de US500 (-0,32R en 19 operaciones) y session_breakout_vwap de XAUUSD (-0,10R en 66), y quedaban sin reemplazo. Se probaron candidatos con datos propios y publicos antes de escribir codigo (velas diarias, costo 0,03% por operacion, stop 2 ATR, sin mirar el futuro): S&P 500 1999-2018: comprar tras un cierre debil (IBS < 0,2 o RSI(2) < 10) sobre la media de 200 dias dio +0,07R, +0,07R y +0,10R por operacion en los tres tramos (416 operaciones, ~21 por año, PF 1,38/1,38/1,51). Oro 2004-2025: RSI(2) < 10 sobre la media de 200 dias dio +0,18R, -0,03R y +0,06R (142 operaciones, ~6,5 por año): mas debil y dependiente del regimen. En oro el IBS no funciona y las ventas pierden: no se usan. Se descartaron IBS en oro, ventas en tendencia bajista y los patrones por hora del dia (inestables entre tramos).
@@ -1273,7 +1278,7 @@ let state = {
 // auto-tune no tenía datos frescos para bajarlos (loop cerrado: umbral alto bloquea
 // las señales que generarían la evidencia para bajar el umbral). Se fuerza el reset
 // a CONFIG.CONFIDENCE_THRESHOLD (70) una vez más para romper el estancamiento; no
-// toca autoTuneStats (winRate/expectancy previos se conservan), solo el umbral.
+// toca autoTuneStats (winRate/expectancy previos se conan), solo el umbral.
 // Nueva key de guardia (v2) para que corra una sola vez más sin repetirse en
 // redeploys futuros.
 if (!localStorage.getItem('pt_threshold_reset_v2')) {
@@ -1290,7 +1295,6 @@ if (!localStorage.getItem('pt_threshold_reset_v2')) {
   localStorage.setItem('pt_threshold_reset_v1', 'true');
 }
 function getNow() { return new Date(); }
-
 // FIX (30/8): antes esta función calculaba la ventana en hora Argentina fija
 // (10:30-13:30 ARG), asumiendo un offset ARG=NY+1h que solo es correcto
 // mientras rige EDT (horario de verano de EE.UU., marzo-noviembre). Argentina
@@ -1392,6 +1396,8 @@ const TD_LIMIT_ENV = process.env.TWELVEDATA_DAILY_LIMIT;
 const TWELVEDATA_DAILY_LIMIT = (TD_LIMIT_ENV === undefined || TD_LIMIT_ENV === '') ? 800
   : (String(TD_LIMIT_ENV).toLowerCase() === 'none' ? null : (parseInt(TD_LIMIT_ENV, 10) || 800));
 const PROVIDER_DAILY_LIMITS = { twelveData: TWELVEDATA_DAILY_LIMIT, finnhub: null, alphaVantage: 25, fmp: 250 };
+// v4.8.44d: referencia de cupo para los trabajos de fondo (backtests, tablero) cuando TWELVEDATA_DAILY_LIMIT=none: el plan gratis da 800 por dia.
+const TD_REFERENCE_DAILY_CREDITS = 800;
 
 const htfFetchedAt = {}; // v4.8.7: última vez que se pidió cada symbol_tf al proveedor (cache HTF)
 
@@ -1403,7 +1409,21 @@ const RequestTracker = {
     const counts = this.load(); counts[providerName] = (counts[providerName] || 0) + 1;
     try { localStorage.setItem(this.todayKey(), JSON.stringify(counts)); } catch (e) {}
   },
-  getUsage(providerName) { const counts = this.load(); const used = counts[providerName] || 0; const limit = PROVIDER_DAILY_LIMITS[providerName]; return { used, limit, pct: limit ? used / limit : 0 }; }
+  getUsage(providerName) { const counts = this.load(); const used = counts[providerName] || 0; const limit = PROVIDER_DAILY_LIMITS[providerName]; return { used, limit, pct: limit ? used / limit : 0 }; },
+  // v4.8.44d: desglose en memoria de los pedidos a Twelve Data del dia UTC (desde el ultimo arranque), por simbolo, intervalo y tamano.
+  detail: { day: null, since: null, total: 0, counts: {} },
+  recordDetail(url) {
+    try {
+      const m = /\/(quote|time_series)\?symbol=([^&]+)(?:&interval=([^&]+))?(?:&outputsize=(\d+))?/.exec(String(url));
+      if (!m) return;
+      const tag = m[1] === 'quote' ? 'quote ' + decodeURIComponent(m[2]) : decodeURIComponent(m[2]) + ' ' + (m[3] || '?') + ' x' + (m[4] || '?');
+      const day = new Date().toISOString().slice(0, 10);
+      if (this.detail.day !== day) this.detail = { day, since: new Date().toISOString(), total: 0, counts: {} };
+      this.detail.counts[tag] = (this.detail.counts[tag] || 0) + 1;
+      this.detail.total++;
+    } catch (e) {}
+  },
+  getDetail() { return this.detail; }
 };
 
 // FIX (24/9): antes del 429 de GBPUSD confirmado en logs de Render, el único control de
@@ -1438,6 +1458,7 @@ async function waitForRateLimit(providerName) {
 async function fetchWithTimeout(url, timeout = CONFIG.REQUEST_TIMEOUT, options = {}, providerName = null) {
   if (providerName) await waitForRateLimit(providerName);
   RequestTracker.record(providerName);
+  if (providerName === 'twelveData') RequestTracker.recordDetail(url); // v4.8.44d
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeout);
   try {
@@ -2508,7 +2529,6 @@ function updatePriceUI(symbol, quote, asset) {
     estimatedSpread: !!quote.estimatedSpread, timestamp: quote.timestamp, source: quote.source
   };
 }
-
 function renderTradingHoursBar() {}
 function assetFeedSkeleton() { return ''; }
 function renderAssetsFeedSkeleton() {}
@@ -3014,7 +3034,6 @@ function disableCombinationByCircuitBreaker(symbol, key, streak, extra = {}) {
     : `${key} en ${symbol} se auto-desactivó tras ${streak} pérdidas seguidas. Revisala cuando puedas.`;
   sendPushToAll({ title, body, symbol, signal: { strategy: key, autoDisabled: true } }).catch(err => console.error('Error enviando push de circuit breaker:', err.message));
 }
-
 // v4.7: si una combinación symbol+strategy encadena su umbral vigente
 // (getCircuitBreakerThreshold) de pérdidas seguidas, se apaga sola (sin esperar a que
 // Soy sume tablas a mano) y avisa por push. Una ganada en el medio resetea el
@@ -4085,6 +4104,7 @@ function getDiagnostics() {
   return {
     ...(state.diagnostics || { candleAge: {}, quote: {}, costGate: {} }),
     providerUsage: usage,
+    twelveDataDetalle: RequestTracker.getDetail(), // v4.8.44d: pedidos a Twelve Data de hoy (UTC) desde el ultimo arranque, por simbolo/intervalo/tamano
     env: { TWELVEDATA_DAILY_LIMIT: process.env.TWELVEDATA_DAILY_LIMIT === undefined ? '(sin definir -> 800 por defecto)' : process.env.TWELVEDATA_DAILY_LIMIT, twelveDataKeyPresent: !!(state.apiKeys && state.apiKeys.twelveData) },
     engineVersion: ENGINE_VERSION,
     disabledBySymbol: CONFIG.DISABLED_STRATEGIES_BY_SYMBOL,
@@ -4395,7 +4415,7 @@ async function runBacktestReport(force = false) {
   if (!state.apiKeys || !state.apiKeys.twelveData) { state.backtestReportStatus = 'sin clave de Twelve Data'; return; }
   if (!force) {
     const u = RequestTracker.getUsage('twelveData');
-    const remaining = u.limit ? (u.limit - u.used) : Infinity;
+    const remaining = (u.limit || TD_REFERENCE_DAILY_CREDITS) - u.used; // v4.8.44d: antes 'Infinity' si no habia tope interno
     if (remaining < BACKTEST_MIN_FREE_CREDITS) {
       state.backtestReportStatus = `esperando cupo de Twelve Data (quedan ${remaining} pedidos hoy)`;
       scheduleBacktestRetry(); return;
@@ -4465,7 +4485,7 @@ async function runTrendBacktest(force = false) {
   if (!state.apiKeys || !state.apiKeys.twelveData) { state.trendBacktestStatus = 'sin clave de Twelve Data'; return; }
   if (!force) {
     const u = RequestTracker.getUsage('twelveData');
-    const remaining = u.limit ? (u.limit - u.used) : Infinity;
+    const remaining = (u.limit || TD_REFERENCE_DAILY_CREDITS) - u.used; // v4.8.44d: antes 'Infinity' si no habia tope interno
     if (remaining < 50) { state.trendBacktestStatus = `esperando cupo de Twelve Data (quedan ${remaining} pedidos hoy)`; scheduleTrendBacktestRetry(); return; }
     if (isBacktestBlockedWindow()) { state.trendBacktestStatus = 'esperando: ventana de apertura de Londres/NY (no compite con las señales en vivo)'; scheduleTrendBacktestRetry(); return; }
     if (state.backtestReportRunning || state.trendBoardRunning) { state.trendBacktestStatus = 'esperando: corre el backtest en R'; scheduleTrendBacktestRetry(); return; }
@@ -4558,7 +4578,7 @@ async function runTrendBoard(force = false) {
     if (state.trendBoard && state.trendBoard.dayRun === todayUtc && state.trendBoard.engineVersion === ENGINE_VERSION) return; // una vez por dia (UTC); v4.8.38: un tablero guardado de otra version se recalcula una vez
     if (now.getUTCHours() * 60 + now.getUTCMinutes() < 35) return;        // esperar a las 00:35 UTC: vela diaria cerrada
     const u = RequestTracker.getUsage('twelveData');
-    const remaining = u.limit ? (u.limit - u.used) : Infinity;
+    const remaining = (u.limit || TD_REFERENCE_DAILY_CREDITS) - u.used; // v4.8.44d: antes 'Infinity' si no habia tope interno
     if (remaining < 20) { state.trendBoardStatus = `esperando cupo de Twelve Data (quedan ${remaining} pedidos hoy)`; return; }
     if (isBacktestBlockedWindow()) { state.trendBoardStatus = 'esperando: ventana de apertura de Londres/NY'; return; }
     if (state.backtestReportRunning || state.trendBacktestRunning) { state.trendBoardStatus = 'esperando: corre un backtest'; return; }
@@ -4857,9 +4877,19 @@ function getPullbackDailyView() {
   return { version: 1, updatedAt: now, problem, symbols };
 }
 
+// v4.8.44d: linea de log con el desglose de pedidos a Twelve Data (para leerlo en Render sin pegar nada).
+function logTwelveDataBreakdown() {
+  try {
+    const u = RequestTracker.getUsage('twelveData');
+    const d = RequestTracker.getDetail();
+    console.log(`[twelvedata] pedidos hoy ${u.used}${u.limit ? '/' + u.limit : ''}; contados desde el arranque (${d.since || 'sin datos'}): ${d.total} ${JSON.stringify(d.counts)}`);
+  } catch (e) {}
+}
 function startAutoRefreshLoop() {
   if (autoRefreshTimer) return;
   autoRefreshTick();
+  setTimeout(logTwelveDataBreakdown, 5 * 60 * 1000); // v4.8.44d
+  setInterval(logTwelveDataBreakdown, 30 * 60 * 1000);
   // v4.8.43: canales de ruptura BTC/ETH. Primer intento a los 90 s del arranque y revision cada minuto (solo pide datos cuando cerro una vela nueva o hay una posicion abierta).
   if (CryptoChannels && !process.env.CRYPTO_CHANNELS_DISABLED) {
     const goC = () => runCryptoChannels().catch(e => console.warn('[crypto-channels] error:', e.message));
