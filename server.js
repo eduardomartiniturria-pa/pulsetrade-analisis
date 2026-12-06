@@ -151,7 +151,7 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
         appBt.generatedAt = br.generatedAt; appBt.engineVersion = br.engineVersion; appBt.totalTrades = br.variants.actual.totalTrades;
         appBt.byStrategy = Object.fromEntries(Object.entries(br.variants.actual.byStrategy || {}).map(([k, v]) => [k, {
           all: v.all && pick(v.all.registered, ['n', 'avgR', 'totalR', 'profitFactor']),
-          bySymbol: Object.fromEntries(Object.entries(v.bySymbol || {}).map(([sym, x]) => [sym, pick(x.registered, ['n', 'avgR', 'totalR'])]))
+          bySymbol: Object.fromEntries(Object.entries(v.bySymbol || {}).map(([sym, x]) => [sym, Object.assign(pick(x.registered, ['n', 'wins', 'losses', 'expired', 'avgR', 'totalR', 'profitFactor']), { t60: x.first60pct ? pick(x.first60pct.registered, ['n', 'avgR', 'totalR', 'profitFactor']) : undefined, t40: x.last40pct ? pick(x.last40pct.registered, ['n', 'avgR', 'totalR', 'profitFactor']) : undefined })]))
         }]));
       }
       // Resultados reales cerrados (archivo diario), por activo y estrategia
@@ -176,6 +176,7 @@ const Subscriptions = require('./subscriptions'); // también async: ahora persi
         shadow: CONFIG.SHADOW_MODE,
         mercado: market,
         proveedores: d.providerUsage,
+        twelveDataDetalle: d.twelveDataDetalle,
         tendencia: board,
         backtestTendencia: trendBt,
         backtestApp: appBt,
