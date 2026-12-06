@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================
-// PulseTrade - backtest-report.js v1 (6/11)
+// PulseTrade - backtest-report.js v1.1 (6/11; 5/12: corte 60/40 por activo)
 // ============================================================
 // Backtest EN R de las estrategias activas, corrido DENTRO de la app con las velas que baja Twelve Data
 // (no hay que descargar nada a mano). Publica el resultado en /api/state -> diagnostics.backtestReport.
@@ -132,7 +132,16 @@ function aggregate(trades) {
     const bySymbol = {};
     ts.forEach(t => { (bySymbol[t.symbol] = bySymbol[t.symbol] || []).push(t); });
     const sym = {};
-    Object.keys(bySymbol).forEach(k => { sym[k] = pack(bySymbol[k]); });
+    Object.keys(bySymbol).forEach(k => {
+      const arr = bySymbol[k];
+      sym[k] = pack(arr);
+      // v1.1 (5/12): corte 60/40 tambien por activo (con 10 o mas operaciones), para aplicar el criterio de activacion sobre XAUUSD solo.
+      if (arr.length >= 10) {
+        const c = Math.floor(arr.length * 0.6);
+        sym[k].first60pct = pack(arr.slice(0, c));
+        sym[k].last40pct = pack(arr.slice(c));
+      }
+    });
     out[s] = {
       all: pack(ts),
       first60pct: ts.length >= 10 ? pack(ts.slice(0, cut)) : null,
