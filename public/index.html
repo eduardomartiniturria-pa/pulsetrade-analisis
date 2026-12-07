@@ -336,15 +336,15 @@ function trendSignalCard(symbol, e, board, sys) {
     accion = bloqueada ? 'NO ENTRAR' : 'COMPRAR'; cls = bloqueada ? 'short' : 'long';
     razon = bloqueada
       ? `Cerró sobre el máximo de ${entryN} días, pero sostener la posición cuesta ~${fmtN(swapR, 2)} R de swap (máximo ${SWAP_MAX_R} R) y se come la ventaja. Recomendado: no entrar, salvo que el swap real en MT5 sea menor.`
-      : `Cerró sobre el máximo de ${entryN} días. Comprá mañana a la apertura.`;
+      : `Comprá mañana a la apertura.`;
   } else if (ev === 'SALIDA') {
     accion = 'SALIR'; cls = 'short';
-    razon = `Cerró bajo el mínimo de ${exitN} días. Si estás comprado, salí mañana a la apertura.`;
+    razon = `Si estás comprado, cerrá mañana a la apertura.`;
   } else if (ev === 'STOP') {
     accion = 'STOP'; cls = 'short';
-    razon = `Se tocó el stop del sistema. Sin posición hasta una nueva ruptura de ${entryN} días.`;
+    razon = `Se tocó el stop. Sin posición por ahora.`;
   } else {
-    razon = `Posición del sistema abierta${e.posicionSistema ? ' desde ' + e.posicionSistema.desde : ''}. Se sale si cierra bajo el mínimo de ${exitN} días o toca el stop.`;
+    razon = `Posición abierta. Cerrá si un día cierra bajo el nivel de salida o si toca el stop.`;
   }
   const pos = dentro && e.posicionSistema ? e.posicionSistema : null;
   const entrada = pos ? pos.entrada : e.cierre;
@@ -355,14 +355,13 @@ function trendSignalCard(symbol, e, board, sys) {
   const pie = (ev === 'ENTRADA' || (!ev && dentro))
     ? `<div class="signal-footer"><span>Riesgo ${pct}% de la cuenta (tope total 2%)</span><span>Swap ${SWAP_DIAS} días: ${swapR !== null && swapR !== undefined ? fmtN(swapR, 2) + ' R' : 'sin dato'}</span></div>` : '';
   return `<div class="signal-card ${cls}">
-    <div class="signal-title">⚡ Tendencia diaria ${sys}</div>
-    <div class="signal-badges-row"><span class="badge-smc">Vela del ${e.fecha || '--'}</span>${cupo}</div>
+    ${cupo ? `<div class="signal-badges-row">${cupo}</div>` : ''}
     <div class="signal-action-row"><span class="signal-action ${cls}">${accion}</span><span class="signal-pair">${symbol}</span></div>
     <div class="signal-reason">${razon}</div>
     <div class="levels-row wide">
       <div class="level-box entry"><div class="level-label">${pos ? 'Entrada' : 'Entrada ≈'}</div><div class="level-value entry">${fmtN(entrada, 2)}</div></div>
       <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(stop, 2)}</div>${e.stopDistanciaPct !== null && e.stopDistanciaPct !== undefined && !pos ? `<div class="level-diff">${fmtN(e.stopDistanciaPct, 1)}% del precio</div>` : ''}</div>
-      <div class="level-box entry"><div class="level-label">Salida si cierra bajo</div><div class="level-value entry">${fmtN(e.salidaSiCierraBajo, 2)}</div></div>
+      <div class="level-box entry"><div class="level-label">Cerrar si un día cierra bajo</div><div class="level-value entry">${fmtN(e.salidaSiCierraBajo, 2)}</div></div>
     </div>
     ${pie}
   </div>`;
@@ -466,20 +465,18 @@ function renderStrategySlot(title, d) {
   const shadowBadge = s.shadow ? '<span class="badge-smc">👻 SOMBRA · no operar, juntando muestra</span>' : '';
 
   return `<div class="signal-card ${isLong ? 'long' : 'short'}">
-    <div class="signal-title">⚡ ${title}</div>
-    <div class="signal-badges-row">${trendBadge}${shadowBadge}${confBadge}${confluenceBadge}${killZoneBadge}${resolvedBadge}</div>
+    <div class="signal-badges-row">${shadowBadge}${resolvedBadge}</div>
     <div class="signal-action-row">
-      <span class="signal-action ${isLong ? 'long' : 'short'}">${isLong ? 'LONG' : 'SHORT'}</span>
+      <span class="signal-action ${isLong ? 'long' : 'short'}">${isLong ? 'COMPRAR' : 'VENDER'}</span>
       <span class="signal-pair">${s.asset ? s.asset.name : ''}</span>
     </div>
-    <div class="signal-reason">${(s.details || []).join(' · ')}</div>
     <div class="levels-row">
       <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmt(s.entry, dec)}</div></div>
       <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmt(s.sl, dec)}</div><div class="level-diff">${fmtPips(s.slPips)}</div></div>
-      <div class="level-box tp"><div class="level-label">TP1</div><div class="level-value tp">${fmt(s.tp1, dec)}</div><div class="level-diff">${fmtPips(s.tp1Pips)}</div></div>
+      <div class="level-box tp"><div class="level-label">Take Profit 1</div><div class="level-value tp">${fmt(s.tp1, dec)}</div><div class="level-diff">${fmtPips(s.tp1Pips)}</div></div>
     </div>
     ${s.tp2 != null ? `<div class="levels-row">
-      <div class="level-box tp"><div class="level-label">TP2</div><div class="level-value tp">${fmt(s.tp2, dec)}</div><div class="level-diff">${fmtPips(s.tp2Pips)}</div></div>
+      <div class="level-box tp"><div class="level-label">Take Profit 2</div><div class="level-value tp">${fmt(s.tp2, dec)}</div><div class="level-diff">${fmtPips(s.tp2Pips)}</div></div>
     </div>` : ''}
     ${moveHtml}
     <div class="signal-footer">
@@ -524,8 +521,8 @@ function renderChannelCard(symbol) {
     const p = c.pos, isLong = p.side === 1, cls = isLong ? 'long' : 'short';
     const exitLvl = lv ? (isLong ? lv.exitLongBelow : lv.exitShortAbove) : null;
     const rNow = (price != null && p.risk) ? p.side * (price - p.entry) / p.risk : null;
-    // 7/12: tarjeta con Entrada, Take Profit y Stop Loss (pedido del usuario). TP = 5R: el canal gana en promedio ~5,5R por operacion ganadora en el backtest cripto (49 operaciones, +2,71R, PF 7,26). El stop es el inicial y no se mueve: si el canal pide salir antes, llega el aviso push de SALIR.
-    const tpPrice = p.entry + p.side * 5 * p.risk;
+    // 7/12: tarjeta con Entrada, Take Profit y Stop Loss (pedido del usuario). Un canal de ruptura NO tiene objetivo fijo (reglas Turtle: sin take profit; la ganancia sale de pocas operaciones muy grandes): el TP es solo un TECHO a 12R para tener la orden cargada. La venta de BTC del 6/12 cerro en +9,87R; con un TP de 5R habria quedado en +5R. La salida real es el aviso push de SALIR (cierre de vela bajo/sobre el canal) o el stop.
+    const tpPrice = p.entry + p.side * 12 * p.risk;
     return `<div class="signal-card ${cls}">
       <div class="signal-action-row"><span class="signal-action ${cls}">${isLong ? 'COMPRADO' : 'VENDIDO'}</span><span class="signal-pair">${c.name}</span></div>
       ${warn ? `<div class="signal-badges-row">${warn}</div>` : ''}
@@ -555,34 +552,34 @@ function renderPullbackCard(symbol) {
   const exitTxt = c.exitKind === 'ibs' ? 'cuando un día cierre en el tercio alto de su rango (IBS mayor a 0,8)' : 'cuando un día cierre sobre su media de 5 días';
   const warn = c.healthy || c.lastCheckAt == null ? '' : `<span class="badge-smc">⚠️ ${String(c.status || '').slice(0, 60)}</span>`;
   const riesgo = x => `Riesgo ${String(x).replace('.', ',')}% de la cuenta (tope total 2%)`;
+  const ind = c.indicators || null;
+  // 7/12: Take Profit = media de 5 dias (el objetivo del rebote) si queda sobre la entrada; si no, 1R.
+  const tpFor = (entry, risk) => (ind && ind.sma5 != null && ind.sma5 > entry) ? ind.sma5 : entry + risk;
   if (c.pos) {
     const p = c.pos;
     const salir = !!c.exitPending;
     return `<div class="signal-card long">
-      <div class="signal-title">⚡ ${c.system}</div>
-      <div class="signal-badges-row"><span class="badge-smc">Desde ${fmtShort(p.entryTime)}</span><span class="badge-smc">Día ${p.barsHeld + 1} de ${c.maxHold}</span>${warn}</div>
+      ${warn ? `<div class="signal-badges-row">${warn}</div>` : ''}
       <div class="signal-action-row"><span class="signal-action ${salir ? 'short' : 'long'}">${salir ? 'SALIR' : 'COMPRADO'}</span><span class="signal-pair">${c.name}</span></div>
-      <div class="signal-reason">${salir ? `La condición de salida se cumplió: cerrá la posición ${c.exitText || 'en la próxima apertura'}.` : `Posición abierta. Salí ${exitTxt}, a los ${c.maxHold} días, o si el precio toca el stop.`}</div>
+      ${salir ? '<div class="signal-reason">Cerrá la operación en la próxima apertura.</div>' : ''}
       <div class="levels-row wide">
         <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmtN(p.entry, d)}</div></div>
-        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(p.stop, d)}</div><div class="level-diff">${fmtN(p.risk, d)} de distancia (${c.stopAtr} ATR)</div></div>
+        <div class="level-box tp"><div class="level-label">Take Profit</div><div class="level-value tp">${fmtN(tpFor(p.entry, p.risk), d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(p.stop, d)}</div></div>
       </div>
-      <div class="signal-footer"><span>${p.riskPct != null ? riesgo(p.riskPct) : 'Riesgo según el tope total'}</span></div>
     </div>`;
   }
   if (c.pending) {
     const q = c.pending;
     const dist = c.stopAtr * q.atr;
     return `<div class="signal-card long">
-      <div class="signal-title">⚡ ${c.system}</div>
-      <div class="signal-badges-row"><span class="badge-smc">Señal del último cierre diario</span>${warn}</div>
+      ${warn ? `<div class="signal-badges-row">${warn}</div>` : ''}
       <div class="signal-action-row"><span class="signal-action long">COMPRAR</span><span class="signal-pair">${c.name}</span></div>
-      <div class="signal-reason">Comprá ${c.entryText}. El stop va a ${fmtN(dist, d)} de distancia bajo tu precio de entrada (${c.stopAtr} ATR). Salí ${exitTxt}, o a los ${c.maxHold} días.</div>
       <div class="levels-row wide">
-        <div class="level-box entry"><div class="level-label">Cierre de referencia</div><div class="level-value entry">${fmtN(q.close, d)}</div></div>
-        <div class="level-box sl"><div class="level-label">Stop (si entrás en la referencia)</div><div class="level-value sl">${fmtN(q.close - dist, d)}</div><div class="level-diff">${fmtN(dist, d)} de distancia</div></div>
+        <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmtN(q.close, d)}</div></div>
+        <div class="level-box tp"><div class="level-label">Take Profit</div><div class="level-value tp">${fmtN(tpFor(q.close, dist), d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(q.close - dist, d)}</div></div>
       </div>
-      <div class="signal-footer"><span>${q.riskPct != null ? riesgo(q.riskPct) : ''}</span></div>
     </div>`;
   }
   return '';
@@ -657,7 +654,7 @@ function renderHistory() {
     <div class="history-card">
       <div class="history-top">
         <div>
-          <div class="history-left">${h.symbol} <span style="color:${h.type === 'long' ? '#4ade80' : '#f87171'}">${(h.type || '').toUpperCase()}</span></div>
+          <div class="history-left">${h.symbol} <span style="color:${h.type === 'long' ? '#4ade80' : '#f87171'}">${h.type === 'long' ? 'COMPRA' : 'VENTA'}</span></div>
           <div class="history-detail">${fmtDateTime(h.timestamp)}${h.shadow ? ' · 👻 Sombra (no operada)' : ''}</div>
         </div>
         <div class="badge-resolved ${resultClass}">${resultBadge}</div>
