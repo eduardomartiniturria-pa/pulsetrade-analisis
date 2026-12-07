@@ -524,18 +524,18 @@ function renderChannelCard(symbol) {
     const p = c.pos, isLong = p.side === 1, cls = isLong ? 'long' : 'short';
     const exitLvl = lv ? (isLong ? lv.exitLongBelow : lv.exitShortAbove) : null;
     const rNow = (price != null && p.risk) ? p.side * (price - p.entry) / p.risk : null;
-    // 7/12: un solo Stop Loss, el vigente = el mas protector entre el stop inicial y el nivel de salida del canal. Sin take profit: el stop se mueve solo a favor.
-    const stopNow = exitLvl == null ? p.stop : (isLong ? Math.max(p.stop, exitLvl) : Math.min(p.stop, exitLvl));
-    const stopMoved = Math.abs(stopNow - p.stop) > 1e-9;
+    // 7/12: tarjeta con Entrada, Take Profit y Stop Loss (pedido del usuario). TP = 5R: el canal gana en promedio ~5,5R por operacion ganadora en el backtest cripto (49 operaciones, +2,71R, PF 7,26). El stop es el inicial y no se mueve: si el canal pide salir antes, llega el aviso push de SALIR.
+    const tpPrice = p.entry + p.side * 5 * p.risk;
     return `<div class="signal-card ${cls}">
       <div class="signal-action-row"><span class="signal-action ${cls}">${isLong ? 'COMPRADO' : 'VENDIDO'}</span><span class="signal-pair">${c.name}</span></div>
       ${warn ? `<div class="signal-badges-row">${warn}</div>` : ''}
-      <div class="levels-row">
+      <div class="levels-row wide">
         <div class="level-box entry"><div class="level-label">Entrada</div><div class="level-value entry">${fmtN(p.entry, d)}</div></div>
-        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(stopNow, d)}</div></div>
+        <div class="level-box tp"><div class="level-label">Take Profit</div><div class="level-value tp">${fmtN(tpPrice, d)}</div></div>
+        <div class="level-box sl"><div class="level-label">Stop Loss</div><div class="level-value sl">${fmtN(p.stop, d)}</div></div>
       </div>
       ${price != null ? `<div class="price-live-row"><span class="price-live-label">Precio actual</span><span><span class="price-live-value">${fmtN(price, d)}</span>${rNow != null ? `<span class="price-move ${rNow >= 0 ? 'favorable' : 'against'}">${rNow >= 0 ? '▲' : '▼'} ${rNow > 0 ? '+' : ''}${fmtN(rNow, 2)}R</span>` : ''}</span></div>` : ''}
-      <div class="signal-reason">Sin take profit. ${stopMoved ? 'El stop subió: movelo en MT5 al valor de arriba.' : 'Cuando el Stop Loss cambie, movelo en MT5.'}</div>
+      <div class="signal-reason">Cargá el Take Profit y el Stop Loss en MT5. Si llega el aviso de SALIR, cerrá la operación.</div>
     </div>`;
   }
   return '';
