@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================
-// PulseTrade - backtest-report.js v1.1 (6/11; 5/12: corte 60/40 por activo)
+// PulseTrade - backtest-report.js v1.2 (6/11; 5/12: corte 60/40 por activo; 6/12: desglose por direccion y hora de Cordoba)
 // ============================================================
 // Backtest EN R de las estrategias activas, corrido DENTRO de la app con las velas que baja Twelve Data
 // (no hay que descargar nada a mano). Publica el resultado en /api/state -> diagnostics.backtestReport.
@@ -140,6 +140,14 @@ function aggregate(trades) {
         const c = Math.floor(arr.length * 0.6);
         sym[k].first60pct = pack(arr.slice(0, c));
         sym[k].last40pct = pack(arr.slice(c));
+        // v1.2 (6/12): desglose por direccion y por hora de Cordoba (UTC-3) de la entrada, para diagnosticar donde pierde una estrategia.
+        const brief = (list) => { const r = pack(list).registered; return { n: r.n, wins: r.wins, losses: r.losses, expired: r.expired, avgR: r.avgR, totalR: r.totalR, profitFactor: r.profitFactor }; };
+        sym[k].bySide = {};
+        ['long', 'short'].forEach(d => { const l = arr.filter(x => x.direction === d); if (l.length) sym[k].bySide[d] = brief(l); });
+        const hours = {};
+        arr.forEach(x => { const h = (new Date(x.time).getUTCHours() + 21) % 24; (hours[h] = hours[h] || []).push(x); });
+        sym[k].byHourCordoba = {};
+        Object.keys(hours).sort((a, b) => a - b).forEach(h => { if (hours[h].length >= 3) sym[k].byHourCordoba[h + 'h'] = brief(hours[h]); });
       }
     });
     out[s] = {
