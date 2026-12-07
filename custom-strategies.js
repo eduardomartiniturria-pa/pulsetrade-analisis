@@ -1,6 +1,10 @@
 // ============================================================
-// ESTRATEGIAS INDEPENDIENTES - PulseTrade PRO v4.25 (28/11, session_breakout_vwap: solo la PRIMERA ruptura del movimiento)
+// ESTRATEGIAS INDEPENDIENTES - PulseTrade PRO v4.26 (7/12, kill_zone_ny en oro: solo VENTAS)
 // ============================================================
+// Cambios v4.26 (7/12): unico cambio funcional, en evaluateAll. kill_zone_ny en XAUUSD solo emite VENTAS (las compras se descartan).
+//  Motivo (backtest del 7/12, ~20 meses de oro, mismo codigo en vivo y en el reporte): compras 25 operaciones, 4 ganadas / 18 perdidas / 3 vencidas, -0,41R por operacion, -10,32R, PF 0,46; ventas 17 operaciones, +0,08R, +1,39R, PF 1,17. Todo el resultado negativo del oro (-8,93R) sale de las compras. Coherente con el oro bajo su media de 200 dias (cierre 3.784 contra SMA200 4.333).
+//  Muestra chica en ventas (17): se revisa cuando haya 40+ ventas en el backtest. Revertir: dejar KILL_ZONE_NY_ONLY_SHORT_SYMBOLS = [].
+//  No toca detectKillZoneNY, SL/TP, horarios ni otras estrategias.
 // Cambios v4.25 (28/11): unico cambio funcional, en detectSessionBreakoutVwap (Modo A, breakout).
 // Diagnostico: el Modo A comparaba cada vela contra el maximo/minimo de las 10 velas anteriores. En un tirón
 // sostenido, CADA vela que cierra mas arriba rompe de nuevo ese maximo movil, asi que la estrategia reentraba
@@ -403,6 +407,8 @@ const SESSION_BREAKOUT_VWAP_SYMBOLS = ['EURUSD', 'XAUUSD', 'GBPUSD'];
 // quiere explorar un ORB anclado al open de Londres para EUR/GBP, debe ser una
 // estrategia nueva y separada, no una restricción de esta.
 const KILL_ZONE_NY_SYMBOLS = ['XAUUSD', 'EURUSD', 'GBPUSD', 'US500'];
+// v4.26 (7/12): en estos activos kill_zone_ny solo emite ventas (ver cabecera).
+const KILL_ZONE_NY_ONLY_SHORT_SYMBOLS = ['XAUUSD'];
 
 // NOTA (limpieza, esta revisión): existían acá 3 funciones de ventana de
 // sesión (isLondonSession, isLondonNYOverlap, isNYOpenWindow) que definían
@@ -2009,7 +2015,7 @@ function evaluateAll(candles, symbol, asset, htfCandles = null, symbolStats = nu
 
   if (KILL_ZONE_NY_SYMBOLS.includes(symbol)) {
     const kz = safeRun('kill_zone_ny', detectKillZoneNY, candles, htfCandles);
-    if (kz.bullish || kz.bearish) {
+    if ((kz.bullish || kz.bearish) && !(kz.bullish && KILL_ZONE_NY_ONLY_SHORT_SYMBOLS.includes(symbol))) {
       signals.push({
         strategy: 'kill_zone_ny', label: 'Kill Zone Apertura NY (9:30 AM)',
         direction: kz.bullish ? 'long' : 'short', entry: kz.entry, sl: kz.sl, tp1: kz.tp1, tp2: kz.tp2,
